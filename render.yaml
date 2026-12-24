@@ -1,0 +1,42 @@
+services:
+  - type: web
+    name: hookrelay-replay
+    runtime: node
+    plan: free
+    region: oregon
+    autoDeployTrigger: checksPass
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm run db:migrate && npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: hookrelay-postgres
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: hookrelay-redis
+          property: connectionString
+      - key: APP_ORIGIN
+        fromService:
+          type: web
+          name: hookrelay-replay
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: WEBHOOK_SECRET
+        generateValue: true
+      - key: QUEUE_PREFIX
+        value: hookrelay-demo
+  - type: keyvalue
+    name: hookrelay-redis
+    plan: free
+    region: oregon
+    ipAllowList: []
+    maxmemoryPolicy: noeviction
+
+databases:
+  - name: hookrelay-postgres
+    plan: free
+    region: oregon
+    postgresMajorVersion: "16"
+    ipAllowList: []
