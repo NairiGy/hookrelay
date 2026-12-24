@@ -1,0 +1,35 @@
+name: Check
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgres://hookrelay:hookrelay@127.0.0.1:55442/hookrelay
+      REDIS_URL: redis://127.0.0.1:56382
+      APP_ORIGIN: http://127.0.0.1:3100
+      WEBHOOK_SECRET: ci-fixture-key-only-change-in-hosting
+      QUEUE_PREFIX: hookrelay-ci
+      TEST_DATABASE_URL: postgres://hookrelay:hookrelay@127.0.0.1:55442/hookrelay
+      TEST_REDIS_URL: redis://127.0.0.1:56382
+      RUN_INTEGRATION: "1"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: docker compose -p hookrelay-ci up -d --wait
+      - run: npm run db:migrate
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e

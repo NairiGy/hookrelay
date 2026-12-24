@@ -1,0 +1,68 @@
+import { test, expect } from "@playwright/test";
+import { sign } from "../src/server/policy";
+
+test("lost acknowledgment and manual replay leave two attempts and one actual order", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "Simulate lost acknowledgment" })
+    .click();
+  await expect(page.getByText("Failed", { exact: true })).toBeVisible({
+    timeout: 18000,
+  });
+  await expect(page.getByText("Timeout", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("orders")).toHaveText("1");
+  await page.getByRole("button", { name: "Replay", exact: true }).click();
+  await expect(page.getByText("Delivered", { exact: true })).toBeVisible({
+    timeout: 12000,
+  });
+  await expect(page.getByTestId("attempt")).toHaveCount(2);
+  await expect(page.getByTestId("orders")).toHaveText("1");
+});
+
+test("a fresh SSE connection loads a completed delivery and rejects invalid authentication", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.getByText("Live updates", { exact: true })).toBeVisible();
+  await page.goto("about:blank");
+  const event = {
+    type: "order.created",
+    order: { sku: "SSE-EXAMPLE", quantity: 1 },
+  };
+  const submission = await page.request.post("/api/events", {
+    headers: { "idempotency-key": "while-disconnected" },
+    data: event,
+  });
+  expect(submission.status()).toBe(202);
+  const accepted = (await submission.json()) as { eventId: string };
+  await expect
+    .poll(async () => {
+      const snapshot = (await (
+        await page.request.get("/api/deliveries")
+      ).json()) as { deliveries: { status: string }[] };
+      return snapshot.deliveries[0]?.status;
+    })
+    .toBe("delivered");
+  await page.goto("/");
+  await expect(page.getByText("Delivered", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("orders")).toHaveText("1");
+  const stale = sign(
+    process.env.WEBHOOK_SECRET ?? "replace-this-with-a-long-random-secret",
+    accepted.eventId,
+    Math.floor(Date.now() / 1000) - 301,
+    JSON.stringify(event),
+  );
+  const rejection = await page.request.post("/api/sink", {
+    headers: Object.fromEntries(stale),
+    data: JSON.stringify(event),
+  });
+  expect(rejection.status()).toBe(401);
+  stale.set("x-webhook-timestamp", String(Math.floor(Date.now() / 1000)));
+  const mismatch = await page.request.post("/api/sink", {
+    headers: Object.fromEntries(stale),
+    data: JSON.stringify(event),
+  });
+  expect(mismatch.status()).toBe(401);
+});

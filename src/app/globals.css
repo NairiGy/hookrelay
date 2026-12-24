@@ -1,0 +1,252 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --background: #0e1616;
+  --panel: #151f1f;
+  --line: #304342;
+  --text: #eef4ed;
+  --muted: #a7b8b2;
+  --accent: #c9ef9c;
+}
+body {
+  margin: 0;
+  background:
+    radial-gradient(ellipse at 70% 0%, #23332a, transparent 56%),
+    var(--background);
+  color: var(--text);
+  font:
+    16px/1.55 system-ui,
+    sans-serif;
+  min-height: 100vh;
+}
+main {
+  width: min(100% - 2rem, 67rem);
+  margin: 0 auto;
+  padding-bottom: 2rem;
+}
+.top,
+.panel-title,
+.entry-heading,
+.tally {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  align-items: center;
+}
+.top {
+  padding: 1.15rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.brand {
+  font-weight: 720;
+  font-size: 1.14rem;
+  letter-spacing: -0.025em;
+}
+.brand span,
+.eyebrow {
+  color: var(--accent);
+}
+.engine {
+  color: var(--muted);
+  font-size: 0.79rem;
+  display: flex;
+  gap: 0.42rem;
+  align-items: center;
+}
+.engine i {
+  background: #e3b46d;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+}
+.engine i[data-ready="true"] {
+  background: var(--accent);
+}
+.intro {
+  padding: clamp(1.7rem, 5vw, 3.5rem) 0 1.65rem;
+}
+.eyebrow {
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-weight: 720;
+}
+h1 {
+  font-size: clamp(2.2rem, 6vw, 4.4rem);
+  line-height: 1.08;
+  letter-spacing: -0.064em;
+  margin: 0.28rem 0 0.58rem;
+  font-weight: 730;
+}
+.intro p:not(.eyebrow) {
+  color: var(--muted);
+  max-width: 39rem;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+button {
+  border: 1px solid var(--line);
+  padding: 0.55rem 0.85rem;
+  border-radius: 0.55rem;
+  font-size: 0.9rem;
+  font-weight: 670;
+  cursor: pointer;
+  background: var(--panel);
+}
+button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+button:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+button:disabled {
+  opacity: 0.56;
+  cursor: wait;
+}
+button.primary {
+  color: #172316;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+button.small {
+  padding: 0.3rem 0.66rem;
+}
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 0.75rem;
+  align-items: start;
+}
+.panel,
+.tally {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: var(--panel);
+}
+h2 {
+  font-size: 1.05rem;
+  font-weight: 690;
+  letter-spacing: -0.022em;
+}
+.meta,
+.empty,
+small,
+.identity span,
+.tally p {
+  color: var(--muted);
+  font-size: 0.79rem;
+}
+.empty {
+  padding: 1.05rem 0 0.25rem;
+}
+.entry {
+  margin-top: 0.5rem;
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem;
+  align-items: center;
+}
+.entry small {
+  display: block;
+  font-weight: 400;
+}
+.entry[aria-pressed="true"] {
+  background: #23322a;
+  border-color: #627858;
+}
+.badge {
+  padding: 0.08rem 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: 0.3rem;
+  font-size: 0.72rem;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.badge[data-state="failed"],
+.badge[data-state="timeout"],
+.badge[data-state="http"] {
+  color: #ffabaa;
+}
+.badge[data-state="delivered"] {
+  color: var(--accent);
+}
+.badge[data-state="sending"],
+.badge[data-state="retrying"] {
+  color: #f3cb8b;
+}
+.identity {
+  margin-top: 0.65rem;
+  display: flex;
+  gap: 0.65rem;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+code {
+  color: #bed6ce;
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+.reason,
+.receiver-line {
+  font-size: 0.84rem;
+  margin-top: 0.3rem;
+}
+.reason,
+.error {
+  color: #ffabaa;
+}
+.receiver-line {
+  color: var(--accent);
+}
+.history li {
+  margin-top: 0.6rem;
+  padding: 0.62rem 0.7rem;
+  border-radius: 0.5rem;
+  background: #101919;
+}
+.history strong {
+  font-size: 0.83rem;
+}
+.history p,
+.history details {
+  color: var(--muted);
+  font-size: 0.79rem;
+  overflow-wrap: anywhere;
+}
+.history details {
+  margin-top: 0.24rem;
+}
+.history summary {
+  cursor: pointer;
+}
+.history dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.12rem 0.5rem;
+}
+.tally {
+  margin-top: 0.75rem;
+}
+.tally strong {
+  color: var(--accent);
+  font:
+    700 1.75rem ui-monospace,
+    monospace;
+}
+@media (max-width: 42rem) {
+  .workspace {
+    grid-template-columns: 1fr;
+  }
+}
