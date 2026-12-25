@@ -2,6 +2,21 @@
 
 Read [SPEC.md](SPEC.md) before changing code. Use its acceptance cases as the source of truth. Keep changes scoped to the current task and verify through the real entry points.
 
+## Find the code
+
+| Area                               | Files                                                                                                                |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Dashboard, app shell and styles    | `src/app/page.tsx`, `src/app/layout.tsx`, `src/app/globals.css`. See [UI/UX handoff](docs/UI-UX.md).                 |
+| HTTP entry points and demo session | `src/app/api/**/route.ts`, `src/server/http.ts`, `src/server/event.ts`.                                              |
+| Worker, signing and retry policy   | `src/instrumentation.ts`, `src/server/service.ts`, `src/server/policy.ts`.                                           |
+| Durable state and migrations       | `src/server/store.ts`, `src/server/db.ts`, `src/server/schema.ts`, `drizzle/`.                                       |
+| Tests                              | `test/policy.test.ts` (unit), `test/relay.integration.test.ts` (Postgres/Redis), `test/relay.e2e.spec.ts` (browser). |
+| Local verification and CI          | `scripts/verify.mjs`, `compose.yml`, `playwright.config.ts`, `.github/workflows/check.yml`.                          |
+
+Use Node 22.22.0 and `npm ci`. Run `npm run verify` for formatting, typed lint, type checking and unit tests. Run `npm run verify:integration` for an isolated database and queue, migration, integration tests, production build and browser replay. The [README](README.md#checks) explains browser setup. CI runs both commands.
+
+Name new real-service test files `*.integration.test.ts` so they run with the disposable stack.
+
 ## Tool practices
 
 | Tool                      | How to work with it                                                                                                                                                                                                                                                                                                                                 |
@@ -20,6 +35,7 @@ Read [SPEC.md](SPEC.md) before changing code. Use its acceptance cases as the so
 - Use Conventional Commit messages in the form `type(scope): summary`. Write the summary in the imperative and keep each commit focused. Examples include `feat(worker): replay failed deliveries` and `test(sink): cover duplicate delivery`.
 - Open a pull request for substantial changes once the GitHub remote exists. Describe the behavior change and how it was verified. Merge after applicable CI checks pass and any required independent review findings are resolved.
 - Use descriptive TypeScript names, `camelCase` for variables and functions, and `PascalCase` for components and types. Follow Next.js conventions for files such as `page.tsx`, `route.ts`, and `instrumentation.ts`. Keep route handlers small and put signing, retries, and persistence in server modules. Use ESLint and Prettier consistently.
+- When a functional change makes existing UI, copy or architecture diagrams inaccurate, add a short entry to the [handoff follow-up table](docs/UI-UX.md#follow-ups) and open a [GitHub Issue](https://github.com/NairiGy/hookrelay/issues) with the `ui-ux` or `documentation` label. Name the affected file or view, what changed and what is true now, the expected update, and the evidence that will verify it. The functional change can ship while visual polish or wording is tracked separately. Treat a broken user workflow as a bug.
 
 ## AI-assisted development
 

@@ -4,6 +4,8 @@ HookRelay shows how a webhook can time out even after its receiver has saved an 
 
 ## Architecture
 
+See the [UI and documentation follow-ups](docs/UI-UX.md#follow-ups) for tracked changes that affect the dashboard or this diagram.
+
 ```mermaid
 flowchart LR
     Browser["Browser dashboard"]
@@ -63,16 +65,16 @@ The worker makes up to five sends per ordinary run. It handles network errors, t
 ## Checks
 
 ```sh
-npm run format:check
-npm run lint
-npm run typecheck
-npm test
-npm run build
+npm run verify
 npx playwright install chromium
-npm run test:e2e
+npm run verify:integration
 ```
 
-For the integration cases set `RUN_INTEGRATION=1`, `TEST_DATABASE_URL=postgres://hookrelay:hookrelay@127.0.0.1:55442/hookrelay` and `TEST_REDIS_URL=redis://127.0.0.1:56382` in your shell after migration. Run the suite against a disposable stack before starting the web application. The hosted demo uses its own database and queue namespace.
+`verify` runs formatting, type-aware lint, type checking and unit tests. With Docker Compose running, `verify:integration` starts a uniquely named disposable Postgres and Redis stack with dynamic loopback ports, applies migrations, runs integration tests, builds the production app and tests it in Playwright. It also picks an available web port and removes its Compose stack and volumes on exit. GitHub Actions uses both commands.
+
+To use an installed browser, set `PLAYWRIGHT_CHANNEL=chrome` or `msedge` instead of installing Chromium. On PowerShell, use `$env:PLAYWRIGHT_CHANNEL = "msedge"` before running the integration check. `npm test` and `npm run test:e2e` remain available for focused runs.
+
+For a separate visual pass, start with the [UI/UX handoff](docs/UI-UX.md).
 
 ## Host it
 
