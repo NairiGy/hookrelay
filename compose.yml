@@ -6,7 +6,7 @@ services:
       POSTGRES_PASSWORD: hookrelay
       POSTGRES_DB: hookrelay
     ports:
-      - "127.0.0.1:55442:5432"
+      - "127.0.0.1:${HOOKRELAY_POSTGRES_PORT-55442}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -25,7 +25,7 @@ services:
         "noeviction",
       ]
     ports:
-      - "127.0.0.1:56382:6379"
+      - "127.0.0.1:${HOOKRELAY_REDIS_PORT-56382}:6379"
     volumes:
       - redis-data:/data
     healthcheck:
