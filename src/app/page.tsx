@@ -54,6 +54,12 @@ function Inspector({
         : last?.httpStatus === 401
           ? "Signature rejected"
           : "No receiver receipt recorded";
+  const acknowledgment =
+    last?.httpStatus != null
+      ? "HTTP " + last.httpStatus
+      : last?.outcome === "timeout"
+        ? "No response"
+        : "—";
   let payload = run?.delivery.payload ?? "";
   try {
     const body: unknown = JSON.parse(payload);
@@ -66,7 +72,6 @@ function Inspector({
     <section className="panel inspector" id="inspector" aria-label="Inspector">
       <div className="panel-head">
         <div>
-          <p className="kicker">Selected run</p>
           <h2>Inspector</h2>
         </div>
         {run && (
@@ -87,6 +92,48 @@ function Inspector({
         </p>
       ) : (
         <>
+          <dl className="lifecycle" aria-label="Run evidence">
+            <div>
+              <dt>Admission</dt>
+              <dd data-evidence="confirmed">Stored</dd>
+            </div>
+            <div>
+              <dt>Worker</dt>
+              <dd data-evidence={last ? "confirmed" : undefined}>
+                {last ? "Attempt claimed" : "Awaiting claim"}
+              </dd>
+            </div>
+            <div>
+              <dt>Receiver</dt>
+              <dd
+                data-evidence={
+                  activeReceipt === "duplicate"
+                    ? "duplicate"
+                    : activeReceipt === "created"
+                      ? "confirmed"
+                      : last?.httpStatus === 401
+                        ? "error"
+                        : undefined
+                }
+              >
+                {receiver}
+              </dd>
+            </div>
+            <div>
+              <dt>Acknowledgment</dt>
+              <dd
+                data-evidence={
+                  last?.outcome === "delivered"
+                    ? "confirmed"
+                    : last?.outcome === "timeout" || last?.outcome === "http"
+                      ? "error"
+                      : undefined
+                }
+              >
+                {acknowledgment}
+              </dd>
+            </div>
+          </dl>
           <dl className="identity">
             <dt>Run</dt>
             <dd>
@@ -96,8 +143,6 @@ function Inspector({
             <dd>
               <code data-testid="selected-event">{run.delivery.eventId}</code>
             </dd>
-            <dt>Receiver</dt>
-            <dd>{receiver}</dd>
             {orderId && (
               <>
                 <dt>Order</dt>
@@ -132,7 +177,7 @@ function Inspector({
             </button>
           </div>
           <div className="tabs" role="group" aria-label="Inspector views">
-            {(["attempts", "payload", "headers"] as const).map((view) => (
+            {(["payload", "headers", "attempts"] as const).map((view) => (
               <button
                 key={view}
                 type="button"
@@ -409,55 +454,56 @@ export default function Dashboard() {
 
   return (
     <main className="console">
-      <header className="top">
-        <div className="wordmark">
-          <span aria-hidden="true">↗</span>
-          <strong>HookRelay</strong>
-          <small>Delivery console</small>
+      <header className="command-bar">
+        <div className="top">
+          <div className="wordmark">
+            <span aria-hidden="true">↗</span>
+            <strong>HookRelay</strong>
+            <small>Webhook observability</small>
+          </div>
+          <div className="health" role="status">
+            <i data-ready={ready} />
+            {ready ? "Engine ready" : "Engine waking"}
+          </div>
         </div>
-        <div className="health" role="status">
-          <i data-ready={ready} />
-          {ready ? "Engine ready" : "Engine waking"}
-        </div>
+        <section className="trigger-panel" aria-label="Trigger scenarios">
+          <div className="panel-head">
+            <div>
+              <h1>Trigger scenario</h1>
+            </div>
+            <div className="capacity">
+              <strong>{slots} of 8 event slots left</strong>
+              <span>Burst needs five. Use a fresh session if needed.</span>
+            </div>
+          </div>
+          <div className="scenario-actions">
+            {scenarioActions.map(({ kind, title, tone }) => (
+              <button
+                key={kind}
+                type="button"
+                data-tone={tone}
+                disabled={
+                  !loaded || pending || slots < (kind === "burst" ? 5 : 1)
+                }
+                aria-describedby={kind === "burst" ? "burst-help" : undefined}
+                onClick={() => {
+                  void submit(kind);
+                }}
+              >
+                {title}
+              </button>
+            ))}
+          </div>
+          <span className="sr-only" id="burst-help">
+            Burst requires five event slots in this visitor session.
+          </span>
+          {notice && (
+            <p className="error" role="alert">
+              {notice}
+            </p>
+          )}
+        </section>
       </header>
-      <section className="panel trigger-panel" aria-label="Trigger scenarios">
-        <div className="panel-head">
-          <div>
-            <p className="kicker">Synthetic orders</p>
-            <h1>Trigger a delivery</h1>
-          </div>
-          <div className="capacity">
-            <strong>{slots} of 8 event slots left</strong>
-            <span>Burst needs five. Use a fresh session if needed.</span>
-          </div>
-        </div>
-        <div className="scenario-actions">
-          {scenarioActions.map(({ kind, title, tone }) => (
-            <button
-              key={kind}
-              type="button"
-              data-tone={tone}
-              disabled={
-                !loaded || pending || slots < (kind === "burst" ? 5 : 1)
-              }
-              aria-describedby={kind === "burst" ? "burst-help" : undefined}
-              onClick={() => {
-                void submit(kind);
-              }}
-            >
-              {title}
-            </button>
-          ))}
-        </div>
-        <span className="sr-only" id="burst-help">
-          Burst requires five event slots in this visitor session.
-        </span>
-        {notice && (
-          <p className="error" role="alert">
-            {notice}
-          </p>
-        )}
-      </section>
       <ArchitectureFlow
         selected={
           highlighted
@@ -474,7 +520,6 @@ export default function Dashboard() {
         <section className="panel stream" aria-label="Task Runs Stream">
           <div className="panel-head">
             <div>
-              <p className="kicker">Delivery activity</p>
               <h2>Task Runs Stream</h2>
             </div>
             <div className="stream-actions">
@@ -487,7 +532,9 @@ export default function Dashboard() {
             </div>
           </div>
           <div className="stream-meta">
-            <span>{connected ? "Live updates" : "Connecting"}</span>
+            <span className="stream-connection" data-connected={connected}>
+              {connected ? "Live updates" : "Connecting"}
+            </span>
             <span aria-live="polite" data-testid="buffer">
               {paused ? buffer + " buffered" : ""}
             </span>
