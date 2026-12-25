@@ -8,16 +8,25 @@ test("lost acknowledgment and manual replay leave two attempts and one actual or
   await page
     .getByRole("button", { name: "Simulate lost acknowledgment" })
     .click();
-  await expect(page.getByText("Failed", { exact: true })).toBeVisible({
+  await expect(
+    page.getByTestId("run-row").filter({ hasText: "Failed" }),
+  ).toBeVisible({
     timeout: 18000,
   });
-  await expect(page.getByText("Timeout", { exact: true })).toBeVisible();
+  await expect(
+    page.getByTestId("attempt").getByText("Timeout", { exact: true }),
+  ).toBeVisible();
   await expect(page.getByTestId("orders")).toHaveText("1");
-  await page.getByRole("button", { name: "Replay", exact: true }).click();
-  await expect(page.getByText("Delivered", { exact: true })).toBeVisible({
+  await page
+    .getByRole("button", { name: "Replay Original", exact: true })
+    .click();
+  await expect(
+    page.getByTestId("run-row").filter({ hasText: "Deduplicated" }),
+  ).toBeVisible({
     timeout: 12000,
   });
-  await expect(page.getByTestId("attempt")).toHaveCount(2);
+  await expect(page.getByTestId("run-row")).toHaveCount(2);
+  await expect(page.getByTestId("attempt")).toHaveCount(1);
   await expect(page.getByTestId("orders")).toHaveText("1");
 });
 
@@ -46,7 +55,9 @@ test("a fresh SSE connection loads a completed delivery and rejects invalid auth
     })
     .toBe("delivered");
   await page.goto("/");
-  await expect(page.getByText("Delivered", { exact: true })).toBeVisible();
+  await expect(
+    page.getByTestId("run-row").filter({ hasText: "Delivered" }),
+  ).toBeVisible();
   await expect(page.getByTestId("orders")).toHaveText("1");
   const stale = sign(
     process.env.WEBHOOK_SECRET ?? "replace-this-with-a-long-random-secret",

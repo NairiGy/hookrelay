@@ -23,6 +23,7 @@ flowchart LR
     Browser -->|"Submit, replay, fetch snapshot"| API
     API -->|"Save delivery before enqueueing"| PG
     API -->|"Enqueue a delivery run"| Redis
+        API -->|"Read session waiting jobs"| Redis
     Redis -->|"Dispatch job"| Worker
     Worker <-->|"Recover pending deliveries and record attempts"| PG
     Worker -->|"Signed HTTP request"| Sink
@@ -54,7 +55,7 @@ npm run db:migrate
 npm run dev
 ```
 
-Open [localhost:3100](http://127.0.0.1:3100). Choose **Simulate lost acknowledgment**. After the five-second timeout, choose **Replay**. The first attempt has no HTTP status, the second is acknowledged, and the same receiver order remains visible. **Send healthy event** shows the ordinary delivery path.
+Open [localhost:3100](http://127.0.0.1:3100). Choose **Simulate lost acknowledgment**. After the five-second timeout, choose **Replay Original**. The first attempt has no HTTP status, the second is acknowledged, and both runs show the same receiver order. **Replay as New Event** creates a distinct order. The dashboard also shows scenario-specific paths, session queue depth, and a pause buffer.
 
 ## How it works
 

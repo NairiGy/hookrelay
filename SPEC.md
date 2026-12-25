@@ -8,7 +8,9 @@ Give a developer a way to inspect a failed webhook, replay it, and verify in the
 
 1. Select **Simulate lost acknowledgment**. HookRelay sends a signed order event to its built-in receiver. The receiver commits the demo order, then delays its first response past the five-second sender timeout.
 2. The dashboard shows an expired attempt and a failed delivery. Open the inspector to see the timeout and attempt history.
-3. Select **Replay**. The receiver recognizes the same event, acknowledges it, and shows **two attempts, one order**. The loss is deterministic. This scenario uses a one-attempt automatic budget so the manual replay is visible. Ordinary deliveries use the five-attempt policy below.
+3. Select **Replay Original**. The receiver recognizes the same event, acknowledges it, and shows **two attempts, one order** across two runs. The loss is deterministic. This scenario uses a one-attempt automatic budget so the manual replay is visible. Ordinary deliveries use the five-attempt policy below.
+
+The dashboard also offers Happy Path, Duplicate Event, Timeout + Retry, Invalid HMAC, and Burst (5×). Burst reserves five event slots together and holds the initial receiver acknowledgments briefly so the four worker slots leave real waiting work in Redis. Replay as New Event sends the selected payload as a fresh event. The live architecture highlights observed run evidence and paces packet motion for readability.
 
 Use one synthetic order event type, one built-in receiver, and one embedded Node worker. The dashboard includes an engine health indicator, delivery feed, attempt inspector, receiver order count, and per-delivery replay. The first release stops there. Multi-endpoint routing, arbitrary URLs, random chaos modes, a circuit breaker, and bulk replay are later candidates.
 

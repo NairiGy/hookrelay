@@ -1,40 +1,234 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { snapshot } from "../server/store";
+import ArchitectureFlow from "./architecture-flow";
+import { trace } from "./flow-paths";
+import {
+  attemptLabel,
+  clock,
+  outcome,
+  runLabel,
+  runsOf,
+  scenarioLabel,
+  terminal,
+} from "./runs";
+import type { Run, Scenario, Snapshot } from "./runs";
 
-type Snapshot = Awaited<ReturnType<typeof snapshot>>;
-type Delivery = Snapshot["deliveries"][number];
-const statusNames: Record<Delivery["status"], string> = {
-  queued: "Queued",
-  sending: "Sending",
-  retrying: "Retry scheduled",
-  failed: "Failed",
-  delivered: "Delivered",
-};
-const attemptNames: Record<Delivery["attempts"][number]["outcome"], string> = {
-  sending: "Sending",
-  delivered: "Acknowledged",
-  timeout: "Timeout",
-  network: "Network error",
-  http: "HTTP error",
-  interrupted: "Interrupted",
-};
-const clock = (value: Date) =>
-  new Date(String(value)).toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
+type ReplayAction = "replay-original" | "replay-new";
+type Action = Scenario | ReplayAction;
+type Filter = "all" | "active" | "failed" | "finished";
+type Tab = "attempts" | "payload" | "headers";
+
+const blank: Snapshot = { deliveries: [], orders: [], queue: null };
+const scenarioActions: { kind: Scenario; title: string; tone?: string }[] = [
+  { kind: "normal", title: "Happy Path", tone: "mint" },
+  { kind: "duplicate", title: "Duplicate Event", tone: "violet" },
+  { kind: "retry-timeout", title: "Timeout + Retry", tone: "amber" },
+  { kind: "invalid-hmac", title: "Invalid HMAC", tone: "red" },
+  { kind: "burst", title: "Burst (5×)", tone: "blue" },
+  { kind: "lost-ack", title: "Simulate lost acknowledgment" },
+];
+
+function Inspector({
+  run,
+  orderId,
+  pending,
+  action,
+}: {
+  run?: Run;
+  orderId?: string;
+  pending: boolean;
+  action: (kind: ReplayAction) => void;
+}) {
+  const [tab, setTab] = useState<Tab>("attempts");
+  const current = run?.number === run?.delivery.run;
+  const last = run?.attempts.at(-1);
+  const receipts =
+    run?.attempts.flatMap(({ receipt }) => (receipt ? [receipt] : [])) ?? [];
+  const activeReceipt = receipts.at(-1);
+  const receiver =
+    activeReceipt === "duplicate"
+      ? "Existing order reused"
+      : activeReceipt === "created"
+        ? "Order written"
+        : last?.httpStatus === 401
+          ? "Signature rejected"
+          : "No receiver receipt recorded";
+  let payload = run?.delivery.payload ?? "";
+  try {
+    const body: unknown = JSON.parse(payload);
+    payload = JSON.stringify(body, null, 2);
+  } catch {
+    /* Show the stored text if it could not be formatted. */
+  }
+
+  return (
+    <section className="panel inspector" id="inspector" aria-label="Inspector">
+      <div className="panel-head">
+        <div>
+          <p className="kicker">Selected run</p>
+          <h2>Inspector</h2>
+        </div>
+        {run && (
+          <span
+            className="badge"
+            data-state={
+              outcome(run) === "Deduplicated" ? "duplicate" : run.status
+            }
+          >
+            {outcome(run)}
+          </span>
+        )}
+      </div>
+      {!run ? (
+        <p className="empty">
+          Select a run to inspect its request, receiver outcome, and delivery
+          attempts.
+        </p>
+      ) : (
+        <>
+          <dl className="identity">
+            <dt>Run</dt>
+            <dd>
+              <code>{runLabel(run)}</code>
+            </dd>
+            <dt>Event ID</dt>
+            <dd>
+              <code data-testid="selected-event">{run.delivery.eventId}</code>
+            </dd>
+            <dt>Receiver</dt>
+            <dd>{receiver}</dd>
+            {orderId && (
+              <>
+                <dt>Order</dt>
+                <dd>
+                  <code data-testid="selected-order">{orderId}</code>
+                </dd>
+              </>
+            )}
+          </dl>
+          {run.reason && <p className="run-reason">{run.reason}</p>}
+          <div className="inspector-actions">
+            <button
+              type="button"
+              className="compact primary"
+              disabled={
+                !current ||
+                run.status !== "failed" ||
+                run.number >= 5 ||
+                pending
+              }
+              onClick={() => action("replay-original")}
+            >
+              Replay Original
+            </button>
+            <button
+              type="button"
+              className="compact"
+              disabled={!current || !terminal(run.status) || pending}
+              onClick={() => action("replay-new")}
+            >
+              Replay as New Event
+            </button>
+          </div>
+          <div className="tabs" role="group" aria-label="Inspector views">
+            {(["attempts", "payload", "headers"] as const).map((view) => (
+              <button
+                key={view}
+                type="button"
+                aria-pressed={tab === view}
+                onClick={() => setTab(view)}
+              >
+                {view === "headers"
+                  ? "Safe headers"
+                  : view === "payload"
+                    ? "Payload"
+                    : "Attempts"}
+              </button>
+            ))}
+          </div>
+          {tab === "payload" && (
+            <pre tabIndex={0} aria-label="Stored payload">
+              {payload}
+            </pre>
+          )}
+          {tab === "headers" &&
+            (!run.attempts.length ? (
+              <p className="empty">
+                Headers appear when the worker claims an attempt.
+              </p>
+            ) : (
+              <ol className="attempts" aria-label="Sanitized headers">
+                {run.attempts.map((attempt) => (
+                  <li key={attempt.id}>
+                    <strong>Attempt {attempt.number}</strong>
+                    <dl className="headers">
+                      {Object.entries(attempt.headers).map(([name, value]) => (
+                        <div key={name}>
+                          <dt>{name}</dt>
+                          <dd>
+                            <code>{value}</code>
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </li>
+                ))}
+              </ol>
+            ))}
+          {tab === "attempts" &&
+            (!run.attempts.length ? (
+              <p className="empty">Waiting for the worker to claim this run.</p>
+            ) : (
+              <ol className="attempts" aria-label="Delivery attempts">
+                {run.attempts.map((attempt) => {
+                  const duration = attempt.finishedAt
+                    ? Date.parse(String(attempt.finishedAt)) -
+                      Date.parse(String(attempt.startedAt))
+                    : null;
+                  return (
+                    <li key={attempt.id} data-testid="attempt">
+                      <div className="attempt-title">
+                        <strong>Attempt {attempt.number}</strong>
+                        <span className="badge" data-state={attempt.outcome}>
+                          {attemptLabel[attempt.outcome]}
+                        </span>
+                        <code>{attempt.httpStatus ?? "—"}</code>
+                      </div>
+                      <p>{attempt.detail ?? "Waiting for acknowledgment…"}</p>
+                      <small>
+                        <code>{attempt.id}</code> · {clock(attempt.startedAt)}
+                        {duration === null ? "" : " · " + duration + " ms"}
+                      </small>
+                    </li>
+                  );
+                })}
+              </ol>
+            ))}
+        </>
+      )}
+    </section>
+  );
+}
 
 export default function Dashboard() {
-  const [data, setData] = useState<Snapshot>({ deliveries: [], orders: [] });
+  const [live, setLive] = useState<Snapshot>(blank);
+  const [paused, setPaused] = useState<Snapshot>();
   const [ready, setReady] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [connected, setConnected] = useState(false);
   const [selectedId, select] = useState("");
+  const [hoveredId, hover] = useState("");
+  const [focusedId, focus] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
+  const [observed, setObserved] = useState<Set<string>>(() => new Set());
+  const [observedWaiting, setObservedWaiting] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [animated, setAnimated] = useState<Set<string>>(() => new Set());
+  const seen = useRef<Set<string> | undefined>(undefined);
   const latest = useRef(0);
 
   async function refresh() {
@@ -44,7 +238,17 @@ export default function Dashboard() {
       if (!result.ok) return false;
       const snapshot = (await result.json()) as Snapshot;
       if (version === latest.current) {
-        setData(snapshot);
+        const ids = runsOf(snapshot).map(({ id }) => id);
+        if (seen.current) {
+          const fresh = ids.filter((id) => !seen.current?.has(id));
+          if (fresh.length)
+            setAnimated((prior) => new Set([...prior, ...fresh]));
+        }
+        seen.current = new Set(ids);
+        const waiting = snapshot.queue?.runIds ?? [];
+        if (waiting.length)
+          setObservedWaiting((prior) => new Set([...prior, ...waiting]));
+        setLive(snapshot);
         setLoaded(true);
       }
       return true;
@@ -78,7 +282,20 @@ export default function Dashboard() {
           void refresh();
         };
         source.onerror = () => setConnected(false);
-        source.addEventListener("update", () => {
+        source.addEventListener("update", (event: Event) => {
+          if (event instanceof MessageEvent && typeof event.data === "string") {
+            try {
+              const signal = JSON.parse(event.data) as { runId?: unknown };
+              if (typeof signal.runId === "string") {
+                const runId = signal.runId;
+                setObserved((prior) =>
+                  prior.has(runId) ? prior : new Set([...prior, runId]),
+                );
+              }
+            } catch {
+              /* Any stream event can still request a fresh snapshot. */
+            }
+          }
           void refresh();
         });
       });
@@ -96,41 +313,81 @@ export default function Dashboard() {
     };
   }, []);
 
-  const selected =
-    data.deliveries.find(({ id }) => id === selectedId) ?? data.deliveries[0];
-  const order = data.orders.find(
-    ({ eventId }) => eventId === selected?.eventId,
+  const display = paused ?? live;
+  const liveRuns = runsOf(live);
+  const displayed = runsOf(display);
+  const displayIds = new Set(displayed.map(({ id }) => id));
+  const buffer = paused
+    ? liveRuns.filter(({ id }) => !displayIds.has(id)).length
+    : 0;
+  const rows = displayed.filter(
+    ({ status }) =>
+      filter === "all" ||
+      (filter === "active"
+        ? !terminal(status)
+        : filter === "finished"
+          ? status === "delivered"
+          : status === "failed"),
   );
+  const selected = rows.find(({ id }) => id === selectedId) ?? rows[0];
+  const order = display.orders.find(
+    ({ eventId }) => eventId === selected?.delivery.eventId,
+  );
+  const highlighted =
+    rows.find(({ id }) => id === (hoveredId || focusedId)) ?? selected;
+  const scope = live.queue ? String(live.queue.waiting) : "—";
+  const slots = Math.max(0, 8 - live.deliveries.length);
+  const packets = liveRuns
+    .filter(({ id }) => animated.has(id))
+    .map((run) => ({
+      run,
+      route: trace(run, observedWaiting.has(run.id), observed.has(run.id)),
+    }));
 
-  async function submit(action: "normal" | "lost-ack" | "replay") {
+  async function submit(action: Action) {
     if (pending) return;
     setPending(true);
     setNotice("");
     try {
-      const response =
-        action === "replay"
-          ? await fetch("/api/deliveries/" + (selected?.id ?? "") + "/replay", {
+      const replay = action === "replay-original" || action === "replay-new";
+      const response = replay
+        ? await fetch(
+            "/api/deliveries/" +
+              (selected?.delivery.id ?? "") +
+              "/replay?mode=" +
+              (action === "replay-new" ? "new" : "original"),
+            {
               method: "POST",
-            })
-          : await fetch("/api/events", {
-              method: "POST",
-              headers: {
-                "content-type": "application/json",
-                "idempotency-key": crypto.randomUUID(),
-              },
-              body: JSON.stringify({
-                type: "order.created",
-                order: { sku: "DESK-LAMP", quantity: 1 },
-                scenario: action,
-              }),
-            });
+              headers: { "idempotency-key": crypto.randomUUID() },
+            },
+          )
+        : await fetch("/api/events", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "idempotency-key": crypto.randomUUID(),
+            },
+            body: JSON.stringify({
+              type: "order.created",
+              order: { sku: "DESK-LAMP", quantity: 1 },
+              scenario: action,
+            }),
+          });
       const result = (await response.json()) as {
-        deliveryId?: string;
+        runId?: string;
         error?: string;
+        deliveries?: { runId: string }[];
       };
-      if (!response.ok || !result.deliveryId)
+      if (!response.ok || !result.runId)
         throw new Error(result.error ?? "Could not start delivery");
-      select(result.deliveryId);
+      const ids = result.deliveries?.map(({ runId }) => runId) ?? [
+        result.runId,
+      ];
+      setAnimated((prior) => new Set([...prior, ...ids]));
+      if (!paused) {
+        select(result.runId);
+        setFilter("all");
+      }
       await refresh();
     } catch (error) {
       setNotice(
@@ -143,180 +400,177 @@ export default function Dashboard() {
     }
   }
 
+  function togglePause() {
+    if (paused) {
+      setPaused(undefined);
+      void refresh();
+    } else setPaused(live);
+  }
+
   return (
-    <main>
+    <main className="console">
       <header className="top">
-        <a href="/" className="brand">
-          <span aria-hidden="true">↗</span> HookRelay
-        </a>
-        <div className="engine" role="status">
+        <div className="wordmark">
+          <span aria-hidden="true">↗</span>
+          <strong>HookRelay</strong>
+          <small>Delivery console</small>
+        </div>
+        <div className="health" role="status">
           <i data-ready={ready} />
           {ready ? "Engine ready" : "Engine waking"}
         </div>
       </header>
-      <section className="intro" aria-labelledby="title">
-        <p className="eyebrow">Webhook delivery console</p>
-        <h1 id="title">Replay a failed webhook.</h1>
-        <p>
-          The receiver can save an order even when its acknowledgment never
-          arrives. See what happens when you send the same event again.
-        </p>
-        <div className="actions">
-          <button
-            type="button"
-            className="primary"
-            disabled={!loaded || pending}
-            onClick={() => {
-              void submit("lost-ack");
-            }}
-          >
-            Simulate lost acknowledgment
-          </button>
-          <button
-            type="button"
-            disabled={!loaded || pending}
-            onClick={() => {
-              void submit("normal");
-            }}
-          >
-            Send healthy event
-          </button>
+      <section className="panel trigger-panel" aria-label="Trigger scenarios">
+        <div className="panel-head">
+          <div>
+            <p className="kicker">Synthetic orders</p>
+            <h1>Trigger a delivery</h1>
+          </div>
+          <div className="capacity">
+            <strong>{slots} of 8 event slots left</strong>
+            <span>Burst needs five. Use a fresh session if needed.</span>
+          </div>
         </div>
+        <div className="scenario-actions">
+          {scenarioActions.map(({ kind, title, tone }) => (
+            <button
+              key={kind}
+              type="button"
+              data-tone={tone}
+              disabled={
+                !loaded || pending || slots < (kind === "burst" ? 5 : 1)
+              }
+              aria-describedby={kind === "burst" ? "burst-help" : undefined}
+              onClick={() => {
+                void submit(kind);
+              }}
+            >
+              {title}
+            </button>
+          ))}
+        </div>
+        <span className="sr-only" id="burst-help">
+          Burst requires five event slots in this visitor session.
+        </span>
         {notice && (
           <p className="error" role="alert">
             {notice}
           </p>
         )}
       </section>
-      <section className="workspace" aria-label="Delivery console">
-        <div className="feed panel">
-          <div className="panel-title">
-            <h2>Deliveries</h2>
-            <span className="meta">
-              {connected ? "Live updates" : "Connecting"}
-            </span>
+      <ArchitectureFlow
+        selected={
+          highlighted
+            ? trace(
+                highlighted,
+                observedWaiting.has(highlighted.id),
+                observed.has(highlighted.id),
+              )
+            : []
+        }
+        packets={packets}
+      />
+      <div className="workspace">
+        <section className="panel stream" aria-label="Task Runs Stream">
+          <div className="panel-head">
+            <div>
+              <p className="kicker">Delivery activity</p>
+              <h2>Task Runs Stream</h2>
+            </div>
+            <div className="stream-actions">
+              <span className="badge" data-testid="queue">
+                Queue: {scope}
+              </span>
+              <button type="button" className="compact" onClick={togglePause}>
+                {paused ? "Resume stream" : "Pause stream"}
+              </button>
+            </div>
           </div>
-          {data.deliveries.length === 0 ? (
-            <p className="empty">
-              {loaded
-                ? "No events yet. Run the simulation to see its attempts here."
-                : "Loading deliveries…"}
-            </p>
-          ) : (
-            <ul>
-              {data.deliveries.map((delivery) => (
-                <li key={delivery.id}>
+          <div className="stream-meta">
+            <span>{connected ? "Live updates" : "Connecting"}</span>
+            <span aria-live="polite" data-testid="buffer">
+              {paused ? buffer + " buffered" : ""}
+            </span>
+            <label>
+              Filter{" "}
+              <select
+                value={filter}
+                onChange={(event) => {
+                  setFilter(event.target.value as Filter);
+                  hover("");
+                  focus("");
+                }}
+              >
+                <option value="all">All runs</option>
+                <option value="active">In progress</option>
+                <option value="failed">Failed</option>
+                <option value="finished">Delivered</option>
+              </select>
+            </label>
+          </div>
+          {rows.length ? (
+            <ul className="run-list">
+              {rows.map((run) => (
+                <li key={run.id}>
                   <button
                     type="button"
-                    className="entry"
-                    aria-pressed={selected?.id === delivery.id}
+                    className="run-row"
+                    data-testid="run-row"
+                    data-run-id={run.id}
+                    data-event={run.delivery.eventId}
+                    aria-pressed={selected?.id === run.id}
                     aria-controls="inspector"
-                    onClick={() => select(delivery.id)}
+                    onClick={() => select(run.id)}
+                    onMouseEnter={() => hover(run.id)}
+                    onMouseLeave={() => hover("")}
+                    onFocus={() => focus(run.id)}
+                    onBlur={() => focus("")}
                   >
-                    <div>
-                      <strong>order.created</strong>
+                    <span>
+                      <strong>{scenarioLabel[run.delivery.scenario]}</strong>
                       <small>
-                        {delivery.scenario === "lost-ack"
-                          ? "Lost acknowledgment"
-                          : "Healthy event"}
+                        <code>{runLabel(run)}</code> · {run.attempts.length}{" "}
+                        {run.attempts.length === 1 ? "attempt" : "attempts"} ·{" "}
+                        {clock(run.time)}
                       </small>
-                    </div>
-                    <span className="badge" data-state={delivery.status}>
-                      {statusNames[delivery.status]}
+                    </span>
+                    <span
+                      className="badge"
+                      data-state={
+                        outcome(run) === "Deduplicated"
+                          ? "duplicate"
+                          : run.status
+                      }
+                    >
+                      {outcome(run)}
                     </span>
                   </button>
                 </li>
               ))}
             </ul>
-          )}
-        </div>
-        <div className="inspector panel" id="inspector">
-          <div className="panel-title">
-            <h2>Attempt inspector</h2>
-            {selected?.status === "failed" && (
-              <button
-                type="button"
-                className="primary small"
-                disabled={pending}
-                onClick={() => {
-                  void submit("replay");
-                }}
-              >
-                Replay
-              </button>
-            )}
-          </div>
-          {!selected ? (
-            <p className="empty">
-              Select a delivery to inspect its outcome and receiver order.
-            </p>
           ) : (
-            <>
-              <div className="identity">
-                <span>Event ID</span>
-                <code>{selected.eventId}</code>
-              </div>
-              {selected.reason && <p className="reason">{selected.reason}</p>}
-              {order && (
-                <p className="receiver-line">
-                  Receiver order <code>{order.id}</code>
-                </p>
-              )}
-              {selected.failures
-                .filter(({ run }) => run < selected.run)
-                .map(({ run, reason }) => (
-                  <p className="reason" key={run}>
-                    Run {run} ended: {reason}
-                  </p>
-                ))}
-              <ol className="history" aria-label="Delivery attempts">
-                {selected.attempts.map((attempt) => (
-                  <li key={attempt.id} data-testid="attempt">
-                    <div className="entry-heading">
-                      <strong>
-                        Run {attempt.run} · Attempt {attempt.number}
-                      </strong>
-                      <span className="badge" data-state={attempt.outcome}>
-                        {attemptNames[attempt.outcome]}
-                      </span>
-                    </div>
-                    <p>
-                      {attempt.detail ?? "Waiting for acknowledgment…"}{" "}
-                      <small>{clock(attempt.startedAt)}</small>
-                    </p>
-                    <details>
-                      <summary>Attempt metadata</summary>
-                      <dl>
-                        <dt>Attempt ID</dt>
-                        <dd>
-                          <code>{attempt.id}</code>
-                        </dd>
-                        <dt>HTTP status</dt>
-                        <dd>{attempt.httpStatus ?? "—"}</dd>
-                        <dt>Webhook ID</dt>
-                        <dd>
-                          <code>{attempt.headers["x-webhook-id"]}</code>
-                        </dd>
-                        <dt>Timestamp</dt>
-                        <dd>{attempt.headers["x-webhook-timestamp"]}</dd>
-                        <dt>Signature</dt>
-                        <dd>{attempt.headers["x-webhook-signature"]}</dd>
-                      </dl>
-                    </details>
-                  </li>
-                ))}
-              </ol>
-            </>
+            <p className="empty">
+              {loaded
+                ? displayed.length
+                  ? "No runs match this filter."
+                  : "Trigger a delivery to see its route and outcome."
+                : "Loading deliveries…"}
+            </p>
           )}
-        </div>
-      </section>
-      <aside className="tally">
-        <div>
-          <h2>Receiver orders</h2>
-          <p>Orders actually saved in this demo session.</p>
-        </div>
-        <strong data-testid="orders">{data.orders.length}</strong>
-      </aside>
+          <div className="order-tally">
+            <span>Receiver orders in this session</span>
+            <strong data-testid="orders">{display.orders.length}</strong>
+          </div>
+        </section>
+        <Inspector
+          run={selected}
+          orderId={order?.id}
+          pending={pending || Boolean(paused)}
+          action={(action) => {
+            void submit(action);
+          }}
+        />
+      </div>
     </main>
   );
 }

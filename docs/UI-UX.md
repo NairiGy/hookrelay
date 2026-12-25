@@ -5,13 +5,16 @@
 ## Where to start
 
 - [Dashboard and client interaction](../src/app/page.tsx) contains the feed, selected delivery and inspector, actions, receiver tally, and SSE refresh.
+- [Architecture flow](../src/app/architecture-flow.tsx) renders the SVG and animates packets. [Flow paths](../src/app/flow-paths.ts) maps scoped run and attempt evidence to connected edges.
 - [App shell](../src/app/layout.tsx) sets the page metadata. [Global styles](../src/app/globals.css) contain the dashboard layout and responsive styles.
 - [Browser tests](../test/relay.e2e.spec.ts) exercise replay, reconnect and authentication. [Specification](../SPEC.md) defines the product and API contract.
 - [Local setup](../README.md#run-locally) starts the dashboard with `npm run dev`. Run `npm run verify` for the fast check and `npm run verify:integration` for the build-backed browser flow. See [browser setup](../README.md#checks) for Chromium and installed-browser options.
 
 ## Preserve the behavior
 
-In a fresh session, **Simulate lost acknowledgment** should show the receiver recording one order even though the sender times out after five seconds. **Replay** on the failed delivery sends the same event again. The inspector should show two distinct attempts and the same single order. **Send healthy event** still shows the ordinary successful path.
+In a fresh session, **Simulate lost acknowledgment** records one receiver order even though the sender times out after five seconds. **Replay Original** opens a second run for the same event. The inspector shows each run’s distinct attempt and the same receiver order. **Replay as New Event** creates a fresh event and order.
+
+The other controls exercise a healthy send, a confirmed duplicate, a timeout and automatic retry, a rejected signature, and a five-event burst. The queue indicator counts this visitor’s waiting BullMQ jobs. Pausing freezes the run list while the new-run count and live queue continue updating. Use a fresh session for Burst if fewer than five event slots remain.
 
 Keep the existing client boundaries: submit through `POST /api/events` with an idempotency key, load `GET /api/deliveries`, show actual readiness from `GET /api/health`, and refresh the scoped snapshot on `GET /api/stream` invalidations and reconnect. Replay through `POST /api/deliveries/:id/replay` for a failed delivery. Use the actual attempt history, timeout with no HTTP status, and receiver order count.
 
