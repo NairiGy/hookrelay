@@ -2,58 +2,124 @@ import { and, count, desc, eq, inArray, lte, or, sql } from "drizzle-orm";
 import type { Database } from "./db";
 import { attempts, deliveries, events, orders } from "./schema";
 import { orderEvent } from "./event";
+import type { DemoScenario } from "./event";
 import type { z } from "zod";
 
 export class Conflict extends Error {}
 export class Limit extends Error {}
 export const SEND_LIMIT = 30;
 
+type EventBody = z.infer<typeof orderEvent>;
+
 export async function accept(
   db: Database,
   sessionId: string,
   key: string,
-  input: z.infer<typeof orderEvent>,
-  scenario: "normal" | "lost-ack",
+  input: EventBody,
+  scenario: DemoScenario,
+) {
+  const [delivery] = await admit(db, sessionId, key, input, scenario, 1);
+  if (!delivery) throw new Error("Missing admission result");
+  return delivery;
+}
+
+export function acceptBurst(
+  db: Database,
+  sessionId: string,
+  key: string,
+  input: EventBody,
+) {
+  return admit(db, sessionId, key, input, "burst", 5);
+}
+
+async function admit(
+  db: Database,
+  sessionId: string,
+  key: string,
+  input: EventBody,
+  scenario: DemoScenario,
+  size: number,
 ) {
   const payload = JSON.stringify(input);
+  const keys = Array.from({ length: size }, (_, i) =>
+    i === 0 ? key : key + "#" + i,
+  );
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${sessionId}))`);
-    const [existing] = await tx
-      .select()
+    const existing = await tx
+      .select({ event: events, delivery: deliveries })
       .from(events)
+      .innerJoin(deliveries, eq(deliveries.eventId, events.id))
       .where(
-        and(eq(events.sessionId, sessionId), eq(events.idempotencyKey, key)),
-      );
-    if (existing) {
-      if (existing.payload !== payload || existing.scenario !== scenario)
+        and(
+          eq(events.sessionId, sessionId),
+          inArray(events.idempotencyKey, keys),
+        ),
+      )
+      .orderBy(events.idempotencyKey);
+    if (existing.length) {
+      if (
+        existing.length !== size ||
+        existing.some(
+          ({ event }) =>
+            event.payload !== payload || event.scenario !== scenario,
+        )
+      )
         throw new Conflict(
           "Idempotency key already used with a different event",
         );
-      const [delivery] = await tx
-        .select()
-        .from(deliveries)
-        .where(eq(deliveries.eventId, existing.id));
-      if (!delivery) throw new Error("Persisted event is missing its delivery");
-      return delivery;
+      return existing.map(({ delivery }) => delivery);
     }
     const [total] = await tx
       .select({ count: count() })
       .from(events)
       .where(eq(events.sessionId, sessionId));
-    if ((total?.count ?? 0) >= 8)
+    if ((total?.count ?? 0) + size > 8)
       throw new Limit("This demo session has reached its event limit");
-    const [event] = await tx
+    const inserted = await tx
       .insert(events)
-      .values({ sessionId, idempotencyKey: key, payload, scenario })
+      .values(
+        keys.map((idempotencyKey) => ({
+          sessionId,
+          idempotencyKey,
+          payload,
+          scenario,
+        })),
+      )
       .returning();
-    if (!event) throw new Error("Event insert did not return a row");
-    const [delivery] = await tx
+    return tx
       .insert(deliveries)
-      .values({ sessionId, eventId: event.id })
+      .values(inserted.map(({ id }) => ({ sessionId, eventId: id })))
       .returning();
-    if (!delivery) throw new Error("Delivery insert did not return a row");
-    return delivery;
   });
+}
+
+export async function replayNew(
+  db: Database,
+  sessionId: string,
+  selected: string,
+  key: string,
+) {
+  const [previous] = await db
+    .select({ payload: events.payload })
+    .from(deliveries)
+    .innerJoin(events, eq(events.id, deliveries.eventId))
+    .where(
+      and(
+        eq(deliveries.sessionId, sessionId),
+        eq(deliveries.id, selected),
+        inArray(deliveries.status, ["failed", "delivered"]),
+      ),
+    );
+  if (!previous) return undefined;
+  const raw: unknown = JSON.parse(previous.payload);
+  return accept(
+    db,
+    sessionId,
+    "replay#" + selected + "#" + key,
+    orderEvent.parse(raw),
+    "normal",
+  );
 }
 
 export async function replay(db: Database, sessionId: string, id: string) {
@@ -116,6 +182,7 @@ export async function snapshot(db: Database, sessionId: string) {
             createdAt: deliveries.createdAt,
           },
           scenario: events.scenario,
+          payload: events.payload,
         })
         .from(deliveries)
         .innerJoin(events, eq(events.id, deliveries.eventId))
@@ -142,7 +209,8 @@ export async function snapshot(db: Database, sessionId: string) {
         .where(eq(events.sessionId, sessionId))
         .orderBy(desc(orders.createdAt));
       return {
-        deliveries: rows.map(({ delivery, scenario }) => ({
+        deliveries: rows.map(({ delivery, scenario, payload }) => ({
+          payload,
           ...delivery,
           scenario,
           attempts: history.filter(
@@ -156,13 +224,33 @@ export async function snapshot(db: Database, sessionId: string) {
   );
 }
 
-export async function receive(db: Database, eventId: string, raw: string) {
+export async function receive(
+  db: Database,
+  eventId: string,
+  raw: string,
+  attemptId?: string,
+) {
   return db.transaction(async (tx) => {
     const [event] = await tx
       .select()
       .from(events)
       .where(eq(events.id, eventId));
     if (!event || event.payload !== raw) return null;
+    const [attempt] =
+      attemptId === undefined
+        ? []
+        : await tx
+            .select({
+              id: attempts.id,
+              deliveryId: attempts.deliveryId,
+              run: attempts.run,
+            })
+            .from(attempts)
+            .innerJoin(deliveries, eq(deliveries.id, attempts.deliveryId))
+            .where(
+              and(eq(attempts.id, attemptId), eq(deliveries.eventId, eventId)),
+            );
+    if (attemptId !== undefined && !attempt) return null;
     const value: unknown = JSON.parse(raw);
     const { order } = orderEvent.parse(value);
     const [created] = await tx
@@ -170,23 +258,29 @@ export async function receive(db: Database, eventId: string, raw: string) {
       .values({ eventId, ...order })
       .onConflictDoNothing({ target: orders.eventId })
       .returning();
-    if (created)
-      return {
-        order: created,
-        sessionId: event.sessionId,
-        duplicate: false,
-        delay: event.scenario === "lost-ack",
-      };
-    const [existing] = await tx
-      .select()
-      .from(orders)
-      .where(eq(orders.eventId, eventId));
-    if (!existing) throw new Error("Conflicting order was not found");
+    const [existing] = created
+      ? []
+      : await tx.select().from(orders).where(eq(orders.eventId, eventId));
+    const orderRow = created ?? existing;
+    if (!orderRow) throw new Error("Conflicting order was not found");
+    if (attempt) {
+      // The first result for an attempt is kept if that exact request is redelivered.
+      await tx
+        .update(attempts)
+        .set({ receipt: created ? "created" : "duplicate" })
+        .where(
+          and(eq(attempts.id, attempt.id), sql`${attempts.receipt} is null`),
+        );
+    }
     return {
-      order: existing,
+      order: orderRow,
       sessionId: event.sessionId,
-      duplicate: true,
-      delay: false,
+      attempt,
+      duplicate: !created,
+      delay:
+        Boolean(created) &&
+        (event.scenario === "lost-ack" || event.scenario === "retry-timeout"),
+      burst: event.scenario === "burst",
     };
   });
 }
@@ -286,6 +380,7 @@ export async function claim(
       budget,
       body: event.payload,
       signed,
+      scenario: event.scenario,
     } as const;
   });
 }
@@ -303,6 +398,7 @@ export async function finish(
   attemptId: string,
   result: AttemptResult,
   retryIn: number | null,
+  duplicateFirstRun = false,
 ) {
   return db.transaction(async (tx) => {
     const [delivery] = await tx
@@ -318,6 +414,19 @@ export async function finish(
       .returning({ id: attempts.id });
     if (!completed) return null;
     const next = new Date(Date.now() + (retryIn ?? 0));
+    if (duplicateFirstRun && run === 1 && result.outcome === "delivered") {
+      await tx
+        .update(deliveries)
+        .set({
+          run: 2,
+          status: "queued",
+          availableAt: next,
+          leaseUntil: null,
+          reason: null,
+        })
+        .where(eq(deliveries.id, id));
+      return { nextRun: 2 } as const;
+    }
     const status =
       result.outcome === "delivered"
         ? "delivered"
@@ -337,6 +446,6 @@ export async function finish(
         reason: result.outcome === "delivered" ? null : result.detail,
       })
       .where(eq(deliveries.id, id));
-    return retryIn === null ? null : next.getTime();
+    return retryIn === null ? null : { at: next.getTime() };
   });
 }

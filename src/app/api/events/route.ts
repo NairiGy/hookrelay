@@ -1,7 +1,7 @@
 import { readBounded, submission } from "../../../server/event";
 import { failure, json, session } from "../../../server/http";
-import { service } from "../../../server/service";
-import { accept, Conflict, Limit } from "../../../server/store";
+import { jobId, service } from "../../../server/service";
+import { accept, acceptBurst, Conflict, Limit } from "../../../server/store";
 
 export async function POST(request: Request) {
   const key = request.headers.get("idempotency-key");
@@ -24,20 +24,24 @@ export async function POST(request: Request) {
   const { scenario, ...event } = parsed.data;
   const engine = service();
   try {
-    const delivery = await accept(engine.db, owner, key, event, scenario);
-    if (delivery.status === "queued") {
-      try {
-        await engine.enqueue({
-          id: delivery.id,
-          run: delivery.run,
-          sessionId: owner,
-        });
-      } catch {
-        /* The durable queued delivery is recovered by reconciliation. */
-      }
+    const admitted =
+      scenario === "burst"
+        ? await acceptBurst(engine.db, owner, key, event)
+        : [await accept(engine.db, owner, key, event, scenario)];
+    const queued = admitted.filter(({ status }) => status === "queued");
+    try {
+      if (scenario === "burst" && queued.length)
+        await engine.enqueueBurst(queued);
+      else if (queued[0]) await engine.enqueue(queued[0]);
+    } catch {
+      /* The durable queued records are recovered by reconciliation. */
     }
-    engine.notify(owner);
-    return json({ eventId: delivery.eventId, deliveryId: delivery.id }, 202);
+    const deliveries = admitted.map(({ id, eventId, run }) => {
+      const runId = jobId(id, run);
+      engine.notify(owner, runId);
+      return { eventId, deliveryId: id, runId };
+    });
+    return json({ ...deliveries[0], deliveries }, 202);
   } catch (error) {
     if (error instanceof Conflict) return failure(error.message, 409);
     if (error instanceof Limit) return failure(error.message, 429);

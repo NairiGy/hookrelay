@@ -8,6 +8,7 @@ import {
   unique,
   uuid,
 } from "drizzle-orm/pg-core";
+import { demoScenarios } from "./event";
 
 const time = (name: string) =>
   timestamp(name, { withTimezone: true, mode: "date" });
@@ -19,7 +20,7 @@ export const events = pgTable(
     sessionId: uuid("session_id").notNull(),
     idempotencyKey: text("idempotency_key").notNull(),
     payload: text("payload").notNull(),
-    scenario: text("scenario", { enum: ["normal", "lost-ack"] }).notNull(),
+    scenario: text("scenario", { enum: demoScenarios }).notNull(),
     createdAt: time("created_at").defaultNow().notNull(),
   },
   (table) => [unique().on(table.sessionId, table.idempotencyKey)],
@@ -81,6 +82,7 @@ export const attempts = pgTable(
       .notNull(),
     httpStatus: integer("http_status"),
     detail: text("detail"),
+    receipt: text("receipt", { enum: ["created", "duplicate"] }),
     headers: jsonb("headers").$type<Record<string, string>>().notNull(),
   },
   (table) => [unique().on(table.deliveryId, table.run, table.number)],

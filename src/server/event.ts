@@ -1,4 +1,13 @@
 import { z } from "zod";
+export const demoScenarios = [
+  "normal",
+  "lost-ack",
+  "duplicate",
+  "retry-timeout",
+  "invalid-hmac",
+  "burst",
+] as const;
+export type DemoScenario = (typeof demoScenarios)[number];
 export const orderEvent = z.strictObject({
   type: z.literal("order.created"),
   order: z.strictObject({
@@ -7,7 +16,7 @@ export const orderEvent = z.strictObject({
   }),
 });
 export const submission = orderEvent.extend({
-  scenario: z.enum(["normal", "lost-ack"]).default("normal"),
+  scenario: z.enum(demoScenarios).default("normal"),
 });
 
 export async function readBounded(request: Request): Promise<string> {

@@ -2,7 +2,13 @@ import { randomUUID } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { makeService } from "../src/server/service";
-import { accept, receive, replay, snapshot } from "../src/server/store";
+import {
+  accept,
+  receive,
+  replay,
+  replayNew,
+  snapshot,
+} from "../src/server/store";
 
 const enabled = process.env.RUN_INTEGRATION === "1";
 const event = {
@@ -13,6 +19,35 @@ let engine: ReturnType<typeof makeService>;
 let mode: "normal" | "redirect" | "transient" | "always-429" = "normal";
 let requests = 0;
 let redirectMode: RequestRedirect | undefined;
+
+it.skipIf(!enabled)(
+  "replay-as-new has its own idempotency namespace per source",
+  async () => {
+    mode = "normal";
+    const owner = randomUUID();
+    const key = randomUUID();
+    const original = await accept(engine.db, owner, key, event, "normal");
+    await engine.enqueue(original);
+    await eventually(
+      () => snapshot(engine.db, owner),
+      (state) => state.deliveries[0]?.status === "delivered",
+    );
+    const created = await replayNew(engine.db, owner, original.id, key);
+    const duplicate = await replayNew(engine.db, owner, original.id, key);
+    expect(created?.eventId).toBeTruthy();
+    expect(created?.eventId).not.toBe(original.eventId);
+    expect(duplicate?.eventId).toBe(created?.eventId);
+    if (!created) throw new Error("Replay did not create an event");
+    await engine.enqueue(created);
+    await eventually(
+      () => snapshot(engine.db, owner),
+      (state) =>
+        state.deliveries.some(
+          ({ id, status }) => id === created.id && status === "delivered",
+        ),
+    );
+  },
+);
 
 async function eventually<T>(
   read: () => Promise<T>,

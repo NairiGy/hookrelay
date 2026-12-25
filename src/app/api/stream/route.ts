@@ -14,8 +14,8 @@ export async function GET(request: Request) {
         if (!ended && (controller.desiredSize ?? 0) > 0)
           controller.enqueue(encoder.encode(line));
       };
-      const unsubscribe = engine.subscribe(owner, () =>
-        send("event: update\ndata: {}\n\n"),
+      const unsubscribe = engine.subscribe(owner, (runId) =>
+        send("event: update\ndata: " + JSON.stringify({ runId }) + "\n\n"),
       );
       const heartbeat = setInterval(() => send(": heartbeat\n\n"), 15000);
       const stop = () => {

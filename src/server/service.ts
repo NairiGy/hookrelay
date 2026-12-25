@@ -28,7 +28,7 @@ export function makeService(config: Settings, send: typeof fetch = fetch) {
   const receiver = new Redis(config.REDIS_URL, { maxRetriesPerRequest: 1 });
   const durable = new Redis(config.REDIS_URL, { maxRetriesPerRequest: null });
   const channel = config.QUEUE_PREFIX + ".changes";
-  const listeners = new Map<string, Set<() => void>>();
+  const listeners = new Map<string, Set<(runId?: string) => void>>();
   const reportError = (error: Error) =>
     console.error("HookRelay background operation:", error.message);
   for (const connection of [fast, receiver, durable])
@@ -38,12 +38,16 @@ export function makeService(config: Settings, send: typeof fetch = fetch) {
     prefix: config.QUEUE_PREFIX,
   });
 
-  function notify(sessionId: string): void {
-    void fast.publish(channel, sessionId).catch(reportError);
+  function notify(sessionId: string, runId?: string): void {
+    void fast
+      .publish(channel, sessionId + (runId ? "|" + runId : ""))
+      .catch(reportError);
   }
 
-  receiver.on("message", (_, sessionId: string) => {
-    for (const listener of listeners.get(sessionId) ?? []) listener();
+  receiver.on("message", (_, message: string) => {
+    const [sessionId, runId] = message.split("|");
+    if (sessionId)
+      for (const listener of listeners.get(sessionId) ?? []) listener(runId);
   });
   receiver.on("ready", () => {
     void receiver
@@ -55,15 +59,51 @@ export function makeService(config: Settings, send: typeof fetch = fetch) {
       .catch(reportError);
   });
 
-  async function enqueue(data: DeliveryJob) {
-    await queue.add("deliver", data, {
-      jobId: jobId(data.id, data.run),
-      removeOnComplete: true,
-      removeOnFail: true,
-    });
+  async function enqueue({ id, run, sessionId }: DeliveryJob) {
+    await queue.add(
+      "deliver",
+      { id, run, sessionId },
+      {
+        jobId: jobId(id, run),
+        removeOnComplete: true,
+        removeOnFail: true,
+      },
+    );
+  }
+  async function enqueueBurst(batch: DeliveryJob[]) {
+    await queue.addBulk(
+      batch.map(({ id, run, sessionId }) => ({
+        name: "deliver",
+        data: { id, run, sessionId },
+        opts: {
+          jobId: jobId(id, run),
+          removeOnComplete: true,
+          removeOnFail: true,
+        },
+      })),
+    );
+  }
+  async function observeWaiting(deliveries: { id: string; run: number }[]) {
+    try {
+      const ids = deliveries.map(({ id, run }) => jobId(id, run));
+      if (!ids.length) return { waiting: 0, runIds: [] };
+      const pipeline = fast.pipeline();
+      for (const id of ids) pipeline.lpos(queue.toKey("wait"), id);
+      const states = await pipeline.exec();
+      if (!states || states.some(([error]) => error)) return null;
+      const runIds = ids.filter(
+        (_, index) => typeof states[index]?.[1] === "number",
+      );
+      return { waiting: runIds.length, runIds };
+    } catch {
+      return null;
+    }
   }
   async function recover() {
-    for (const row of await pending(db)) await enqueue(row);
+    for (const row of await pending(db)) {
+      await enqueue(row);
+      notify(row.sessionId, jobId(row.id, row.run));
+    }
   }
 
   const worker = new Worker<DeliveryJob>(
@@ -84,8 +124,17 @@ export function makeService(config: Settings, send: typeof fetch = fetch) {
         ),
       );
       if (plan.type === "later") return move(plan.at);
-      notify(sessionId);
+      const runId = jobId(id, run);
+      notify(sessionId, runId);
       if (plan.type === "done") return;
+      plan.signed.set("x-hookrelay-attempt", plan.attempt.id);
+      if (plan.scenario === "invalid-hmac") {
+        const valid = plan.signed.get("x-webhook-signature") ?? "";
+        plan.signed.set(
+          "x-webhook-signature",
+          valid.slice(0, -1) + (valid.endsWith("0") ? "1" : "0"),
+        );
+      }
 
       const signal = AbortSignal.timeout(ATTEMPT_TIMEOUT);
       let result: AttemptResult;
@@ -128,9 +177,21 @@ export function makeService(config: Settings, send: typeof fetch = fetch) {
               plan.attempt.number,
               plan.budget,
             );
-      const next = await finish(db, id, run, plan.attempt.id, result, retry);
-      notify(sessionId);
-      if (next !== null) return move(next);
+      const next = await finish(
+        db,
+        id,
+        run,
+        plan.attempt.id,
+        result,
+        retry,
+        plan.scenario === "duplicate",
+      );
+      notify(sessionId, runId);
+      if (typeof next?.at === "number") return move(next.at);
+      if (typeof next?.nextRun === "number") {
+        await enqueue({ id, run: next.nextRun, sessionId });
+        notify(sessionId, jobId(id, next.nextRun));
+      }
     },
     {
       connection: durable,
@@ -161,9 +222,11 @@ export function makeService(config: Settings, send: typeof fetch = fetch) {
     db,
     config,
     enqueue,
+    enqueueBurst,
+    observeWaiting,
     recover,
     notify,
-    subscribe(sessionId: string, listener: () => void) {
+    subscribe(sessionId: string, listener: (runId?: string) => void) {
       const callbacks = listeners.get(sessionId) ?? new Set();
       callbacks.add(listener);
       listeners.set(sessionId, callbacks);

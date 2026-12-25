@@ -5,5 +5,10 @@ import { snapshot } from "../../../server/store";
 export async function GET() {
   const owner = await session();
   if (!owner) return json({ deliveries: [], orders: [] });
-  return json(await snapshot(service().db, owner));
+  const engine = service();
+  const state = await snapshot(engine.db, owner);
+  return json({
+    ...state,
+    queue: await engine.observeWaiting(state.deliveries),
+  });
 }

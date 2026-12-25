@@ -3,7 +3,7 @@ import { z } from "zod";
 import { readBounded } from "../../../server/event";
 import { failure, json } from "../../../server/http";
 import { verify } from "../../../server/policy";
-import { service } from "../../../server/service";
+import { jobId, service } from "../../../server/service";
 import { receive } from "../../../server/store";
 
 export async function POST(request: Request) {
@@ -25,9 +25,18 @@ export async function POST(request: Request) {
       ),
     );
   if (!id.success) return failure("Invalid webhook authentication", 401);
-  const receiver = await receive(engine.db, id.data, raw);
+  const attempt = request.headers.get("x-hookrelay-attempt");
+  if (attempt !== null && !z.uuid().safeParse(attempt).success)
+    return failure("Invalid attempt reference", 400);
+  const receiver = await receive(engine.db, id.data, raw, attempt ?? undefined);
   if (!receiver) return failure("Unknown webhook event", 404);
-  if (!receiver.duplicate) engine.notify(receiver.sessionId);
+  if (receiver.attempt)
+    engine.notify(
+      receiver.sessionId,
+      jobId(receiver.attempt.deliveryId, receiver.attempt.run),
+    );
+  else if (!receiver.duplicate) engine.notify(receiver.sessionId);
   if (receiver.delay) await setTimeout(6200);
+  else if (receiver.burst && !receiver.duplicate) await setTimeout(1850);
   return json({ orderId: receiver.order.id, duplicate: receiver.duplicate });
 }

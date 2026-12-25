@@ -8,6 +8,13 @@
       "when": 1798104359146,
       "tag": "0000_zippy_paladin",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798163469733,
+      "tag": "0001_attempt_receipt",
+      "breakpoints": true
     }
   ]
 }
