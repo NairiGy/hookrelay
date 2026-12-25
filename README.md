@@ -2,6 +2,45 @@
 
 HookRelay shows how a webhook can time out even after its receiver has saved an order. Replay the failed delivery and inspect the two attempts against the single order saved in PostgreSQL.
 
+## Architecture
+
+```mermaid
+flowchart LR
+    Browser["Browser dashboard"]
+
+    subgraph RenderApp["Render · one Next.js service"]
+        API["API routes<br/>Submit, inspect, replay, health"]
+        Worker["Embedded BullMQ worker<br/>Sign, send, retry"]
+        Sink["Built-in webhook receiver<br/>Verify and deduplicate"]
+        SSE["SSE endpoint<br/>Push live updates"]
+    end
+
+    PG[("PostgreSQL<br/>Events, deliveries, attempts, orders")]
+    Redis[("Redis-compatible store<br/>BullMQ jobs and Pub/Sub")]
+
+    Browser -->|"Submit, replay, fetch snapshot"| API
+    API -->|"Save delivery before enqueueing"| PG
+    API -->|"Enqueue a delivery run"| Redis
+    Redis -->|"Dispatch job"| Worker
+    Worker <-->|"Recover pending deliveries and record attempts"| PG
+    Worker -->|"Signed HTTP request"| Sink
+    Sink -->|"Save one order per event ID"| PG
+    Worker -->|"Publish status changes"| Redis
+    Redis -->|"Notify"| SSE
+    SSE -->|"Refresh delivery feed"| Browser
+```
+
+## Tech stack
+
+| Area                 | Tools                                                                                                                   |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| App                  | Node.js 22, TypeScript, Next.js App Router, React, Tailwind CSS                                                         |
+| Data and delivery    | PostgreSQL 16, Drizzle ORM and Drizzle Kit, BullMQ 5, ioredis, Redis Pub/Sub                                            |
+| Webhooks and updates | Node.js `crypto` for HMAC-SHA256 signing, Server-Sent Events for the live feed                                          |
+| Local development    | Docker Compose with PostgreSQL and Redis                                                                                |
+| Quality and CI       | Vitest, Playwright, type-aware ESLint, Prettier, GitHub Actions                                                         |
+| Hosting              | Render Web Service, Render Postgres, Render Key Value. [Try the live demo](https://hookrelay-replay-at7j.onrender.com/) |
+
 ## Run locally
 
 Use Node 22.22.0, npm and Docker Compose. Copy `.env.example` to `.env`, then run:
