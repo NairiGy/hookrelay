@@ -1,5 +1,5 @@
 import { readBounded, submission } from "../../../server/event";
-import { failure, json, session } from "../../../server/http";
+import { failure, json, rateLimited, session } from "../../../server/http";
 import { jobId, service } from "../../../server/service";
 import { accept, acceptBurst, Conflict, Limit } from "../../../server/store";
 
@@ -44,7 +44,7 @@ export async function POST(request: Request) {
     return json({ ...deliveries[0], deliveries }, 202);
   } catch (error) {
     if (error instanceof Conflict) return failure(error.message, 409);
-    if (error instanceof Limit) return failure(error.message, 429);
+    if (error instanceof Limit) return rateLimited(error);
     throw error;
   }
 }

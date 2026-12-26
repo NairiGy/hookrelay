@@ -15,6 +15,13 @@
       "when": 1798163469733,
       "tag": "0001_attempt_receipt",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798248075599,
+      "tag": "0002_lowly_gamma_corps",
+      "breakpoints": true
     }
   ]
 }

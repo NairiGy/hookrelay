@@ -1,6 +1,34 @@
 import { test, expect } from "@playwright/test";
 import { sign } from "../src/server/policy";
 
+test("scenario buttons recover as event slots refill", async ({ page }) => {
+  await page.clock.install();
+  await page.route("**/api/stream", (route) => route.abort());
+  await page.route("**/api/deliveries", (route) =>
+    route.fulfill({
+      json: {
+        deliveries: [],
+        orders: [],
+        queue: null,
+        eventSlots: { slots: 0, nextRefillInMs: 2000 },
+      },
+    }),
+  );
+  await page.goto("/");
+
+  const cooldown = page.getByText("Cooling down — slots refilling...");
+  const happyPath = page.getByRole("button", { name: "Happy Path" });
+  const burst = page.getByRole("button", { name: "Burst (5×)" });
+  await expect(cooldown).toBeVisible();
+  await expect(happyPath).toBeDisabled();
+  await expect(burst).toBeDisabled();
+
+  await page.clock.runFor(2000);
+  await expect(happyPath).toBeEnabled();
+  await expect(cooldown).toBeHidden();
+  await expect(burst).toBeDisabled();
+});
+
 test("lost acknowledgment and manual replay leave two attempts and one actual order", async ({
   page,
 }) => {

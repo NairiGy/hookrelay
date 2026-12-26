@@ -13,6 +13,12 @@ import { demoScenarios } from "./event";
 const time = (name: string) =>
   timestamp(name, { withTimezone: true, mode: "date" });
 
+export const eventSlotBuckets = pgTable("event_slot_buckets", {
+  sessionId: uuid("session_id").primaryKey(),
+  slots: integer("slots").notNull(),
+  nextRefillAt: time("next_refill_at").notNull(),
+});
+
 export const events = pgTable(
   "events",
   {

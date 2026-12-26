@@ -1,9 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { deliveries } from "../src/server/schema";
 import { makeService } from "../src/server/service";
 import {
   accept,
+  acceptBurst,
+  Limit,
   receive,
   replay,
   replayNew,
@@ -268,5 +272,67 @@ it.skipIf(!enabled)(
     expect(result.deliveries[0]?.attempts).toHaveLength(5);
     expect(result.deliveries[0]?.reason).toMatch(/HTTP 429/);
     expect(result.orders).toHaveLength(0);
+  },
+);
+
+it.skipIf(!enabled)(
+  "refills event slots and admits a burst only when five are available",
+  async () => {
+    const owner = randomUUID();
+    const started = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(started);
+    try {
+      const first = await acceptBurst(engine.db, owner, "first", event);
+      expect(first).toHaveLength(5);
+      const submissions = await Promise.allSettled(
+        Array.from({ length: 6 }, (_, index) =>
+          acceptBurst(engine.db, owner, "concurrent-" + index, event),
+        ),
+      );
+      expect(
+        submissions.filter(({ status }) => status === "fulfilled"),
+      ).toHaveLength(5);
+      const rejected = submissions.find(({ status }) => status === "rejected");
+      if (rejected?.status !== "rejected")
+        throw new Error("Expected rejection");
+      expect(rejected.reason).toBeInstanceOf(Limit);
+      expect((await snapshot(engine.db, owner)).eventSlots).toEqual({
+        slots: 0,
+        nextRefillInMs: 2000,
+      });
+
+      const duplicate = await acceptBurst(engine.db, owner, "first", event);
+      expect(duplicate.map(({ id }) => id)).toEqual(first.map(({ id }) => id));
+      clock.mockReturnValue(started + 1999);
+      await expect(
+        accept(engine.db, owner, "after-refill", event, "normal"),
+      ).rejects.toBeInstanceOf(Limit);
+      clock.mockReturnValue(started + 2000);
+      await expect(
+        accept(engine.db, owner, "after-refill", event, "normal"),
+      ).resolves.toHaveProperty("id");
+
+      clock.mockReturnValue(started + 11999);
+      await expect(
+        acceptBurst(engine.db, owner, "after-burst-refill", event),
+      ).rejects.toBeInstanceOf(Limit);
+      expect((await snapshot(engine.db, owner)).eventSlots.slots).toBe(4);
+      clock.mockReturnValue(started + 12000);
+      await expect(
+        acceptBurst(engine.db, owner, "after-burst-refill", event),
+      ).resolves.toHaveLength(5);
+      clock.mockReturnValue(started + 120000);
+      expect((await snapshot(engine.db, owner)).eventSlots).toEqual({
+        slots: 30,
+        nextRefillInMs: null,
+      });
+    } finally {
+      clock.mockRestore();
+      // The browser suite uses the same database and recovers queued deliveries.
+      await engine.db
+        .update(deliveries)
+        .set({ status: "failed" })
+        .where(eq(deliveries.sessionId, owner));
+    }
   },
 );

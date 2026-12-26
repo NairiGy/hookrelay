@@ -1,15 +1,61 @@
 import { and, count, desc, eq, inArray, lte, or, sql } from "drizzle-orm";
 import type { Database } from "./db";
-import { attempts, deliveries, events, orders } from "./schema";
+import {
+  attempts,
+  deliveries,
+  events,
+  eventSlotBuckets,
+  orders,
+} from "./schema";
+import {
+  BURST_EVENT_SLOTS,
+  EVENT_SLOT_REFILL_MS,
+  fullEventSlotBucket,
+  refillEventSlots,
+  type EventSlotAvailability,
+  type EventSlotBucket,
+} from "../event-slots";
 import { orderEvent } from "./event";
 import type { DemoScenario } from "./event";
 import type { z } from "zod";
 
 export class Conflict extends Error {}
-export class Limit extends Error {}
-export const SEND_LIMIT = 30;
+export class Limit extends Error {
+  constructor(
+    readonly eventSlots: EventSlotAvailability,
+    readonly retryAfterSeconds: number,
+  ) {
+    super("Cooling down — slots refilling...");
+  }
+}
 
 type EventBody = z.infer<typeof orderEvent>;
+type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+
+async function readEventSlots(tx: Transaction, sessionId: string) {
+  const [stored] = await tx
+    .select()
+    .from(eventSlotBuckets)
+    .where(eq(eventSlotBuckets.sessionId, sessionId));
+  const now = Date.now();
+  const bucket = refillEventSlots(
+    stored
+      ? { slots: stored.slots, nextRefillAt: stored.nextRefillAt.getTime() }
+      : fullEventSlotBucket,
+    now,
+  );
+  return { bucket, now };
+}
+
+function slotAvailability(
+  { slots, nextRefillAt }: EventSlotBucket,
+  now: number,
+): EventSlotAvailability {
+  return {
+    slots,
+    nextRefillInMs: nextRefillAt === null ? null : nextRefillAt - now,
+  };
+}
 
 export async function accept(
   db: Database,
@@ -29,7 +75,7 @@ export function acceptBurst(
   key: string,
   input: EventBody,
 ) {
-  return admit(db, sessionId, key, input, "burst", 5);
+  return admit(db, sessionId, key, input, "burst", BURST_EVENT_SLOTS);
 }
 
 async function admit(
@@ -70,12 +116,25 @@ async function admit(
         );
       return existing.map(({ delivery }) => delivery);
     }
-    const [total] = await tx
-      .select({ count: count() })
-      .from(events)
-      .where(eq(events.sessionId, sessionId));
-    if ((total?.count ?? 0) + size > 8)
-      throw new Limit("This demo session has reached its event limit");
+    const { bucket, now } = await readEventSlots(tx, sessionId);
+    if (bucket.slots < size) {
+      const eventSlots = slotAvailability(bucket, now);
+      const waitMs =
+        (eventSlots.nextRefillInMs ?? EVENT_SLOT_REFILL_MS) +
+        (size - bucket.slots - 1) * EVENT_SLOT_REFILL_MS;
+      throw new Limit(eventSlots, Math.ceil(waitMs / 1000));
+    }
+    const remaining = {
+      slots: bucket.slots - size,
+      nextRefillAt: new Date(bucket.nextRefillAt ?? now + EVENT_SLOT_REFILL_MS),
+    };
+    await tx
+      .insert(eventSlotBuckets)
+      .values({ sessionId, ...remaining })
+      .onConflictDoUpdate({
+        target: eventSlotBuckets.sessionId,
+        set: remaining,
+      });
     const inserted = await tx
       .insert(events)
       .values(
@@ -208,7 +267,9 @@ export async function snapshot(db: Database, sessionId: string) {
         .innerJoin(events, eq(events.id, orders.eventId))
         .where(eq(events.sessionId, sessionId))
         .orderBy(desc(orders.createdAt));
+      const { bucket, now } = await readEventSlots(tx, sessionId);
       return {
+        eventSlots: slotAvailability(bucket, now),
         deliveries: rows.map(({ delivery, scenario, payload }) => ({
           payload,
           ...delivery,
@@ -331,19 +392,8 @@ export async function claim(
       .from(attempts)
       .where(and(eq(attempts.deliveryId, id), eq(attempts.run, run)));
     const number = (previous?.count ?? 0) + 1;
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtext(${row.sessionId}))`,
-    );
-    const [visitor] = await tx
-      .select({ count: count() })
-      .from(attempts)
-      .innerJoin(deliveries, eq(deliveries.id, attempts.deliveryId))
-      .where(eq(deliveries.sessionId, row.sessionId));
-    if (number > budget || (visitor?.count ?? 0) >= SEND_LIMIT) {
-      const reason =
-        number > budget
-          ? "Send budget exhausted after worker interruption"
-          : "Demo session send limit reached";
+    if (number > budget) {
+      const reason = "Send budget exhausted after worker interruption";
       await tx
         .update(deliveries)
         .set({
