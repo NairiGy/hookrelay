@@ -1,0 +1,1 @@
+ALTER TABLE "events" ADD COLUMN "burst_index" integer;

@@ -23,7 +23,7 @@ flowchart LR
     Browser -->|"Submit, replay, fetch snapshot"| API
     API -->|"Save delivery before enqueueing"| PG
     API -->|"Enqueue a delivery run"| Redis
-        API -->|"Read session waiting jobs"| Redis
+        API -->|"Read session queued and scheduled jobs"| Redis
     Redis -->|"Dispatch job"| Worker
     Worker <-->|"Recover pending deliveries and record attempts"| PG
     Worker -->|"Signed HTTP request"| Sink
@@ -55,7 +55,7 @@ npm run db:migrate
 npm run dev
 ```
 
-Open [localhost:3100](http://127.0.0.1:3100). Choose **Simulate lost acknowledgment**. After the five-second timeout, choose **Replay Original**. The first attempt has no HTTP status, the second is acknowledged, and both runs show the same receiver order. **Replay as New Event** creates a distinct order. The dashboard also shows scenario-specific paths, session queue depth, and a pause buffer.
+Open [localhost:3100](http://127.0.0.1:3100). Choose **Lost Ack**. After the five-second timeout, select the failed run in Delivery Runs and choose **Replay Original**. Select the replayed run to inspect its acknowledgment. Both runs show the same receiver order. **Replay as New Event** creates a distinct order. Delivery Runs updates live, and the architecture diagram shows the selected run’s path and session queue depth on the Redis Store card.
 
 ## How it works
 

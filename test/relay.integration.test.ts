@@ -284,6 +284,24 @@ it.skipIf(!enabled)(
     try {
       const first = await acceptBurst(engine.db, owner, "first", event);
       expect(first).toHaveLength(5);
+      expect(
+        first.map(({ availableAt }) => availableAt.getTime() - started),
+      ).toEqual([0, 140, 310, 460, 690]);
+      const batch = (await snapshot(engine.db, owner)).deliveries.sort(
+        (a, b) => (a.burstIndex ?? -1) - (b.burstIndex ?? -1),
+      );
+      expect(
+        batch.map(({ burstIndex, scenario }) => [burstIndex, scenario]),
+      ).toEqual([
+        [0, "normal"],
+        [1, "duplicate"],
+        [2, "normal"],
+        [3, "retry-timeout"],
+        [4, "normal"],
+      ]);
+      await expect(
+        accept(engine.db, owner, "first", event, "normal"),
+      ).rejects.toThrow("different event");
       const submissions = await Promise.allSettled(
         Array.from({ length: 6 }, (_, index) =>
           acceptBurst(engine.db, owner, "concurrent-" + index, event),

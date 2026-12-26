@@ -36,11 +36,11 @@ test("lost acknowledgment and manual replay leave two attempts and one actual or
   await page
     .getByRole("button", { name: "Simulate lost acknowledgment" })
     .click();
-  await expect(
-    page.getByTestId("run-row").filter({ hasText: "Failed" }),
-  ).toBeVisible({
+  const failed = page.getByTestId("run-row").filter({ hasText: "Failed" });
+  await expect(failed).toBeVisible({
     timeout: 18000,
   });
+  await failed.click();
   await expect(
     page.getByTestId("attempt").getByText("Timeout", { exact: true }),
   ).toBeVisible();
@@ -48,11 +48,13 @@ test("lost acknowledgment and manual replay leave two attempts and one actual or
   await page
     .getByRole("button", { name: "Replay Original", exact: true })
     .click();
-  await expect(
-    page.getByTestId("run-row").filter({ hasText: "Deduplicated" }),
-  ).toBeVisible({
+  const replay = page
+    .getByTestId("run-row")
+    .filter({ hasText: "Deduplicated" });
+  await expect(replay).toBeVisible({
     timeout: 12000,
   });
+  await replay.click();
   await expect(page.getByTestId("run-row")).toHaveCount(2);
   await expect(page.getByTestId("attempt")).toHaveCount(1);
   await expect(page.getByTestId("orders")).toHaveText("1");

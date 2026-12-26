@@ -1,5 +1,6 @@
 import { and, count, desc, eq, inArray, lte, or, sql } from "drizzle-orm";
 import type { Database } from "./db";
+import { burstSteps } from "../burst";
 import {
   attempts,
   deliveries,
@@ -8,7 +9,6 @@ import {
   orders,
 } from "./schema";
 import {
-  BURST_EVENT_SLOTS,
   EVENT_SLOT_REFILL_MS,
   fullEventSlotBucket,
   refillEventSlots,
@@ -62,9 +62,9 @@ export async function accept(
   sessionId: string,
   key: string,
   input: EventBody,
-  scenario: DemoScenario,
+  scenario: Exclude<DemoScenario, "burst">,
 ) {
-  const [delivery] = await admit(db, sessionId, key, input, scenario, 1);
+  const [delivery] = await admit(db, sessionId, key, input, scenario);
   if (!delivery) throw new Error("Missing admission result");
   return delivery;
 }
@@ -75,7 +75,7 @@ export function acceptBurst(
   key: string,
   input: EventBody,
 ) {
-  return admit(db, sessionId, key, input, "burst", BURST_EVENT_SLOTS);
+  return admit(db, sessionId, key, input, "burst");
 }
 
 async function admit(
@@ -84,12 +84,18 @@ async function admit(
   key: string,
   input: EventBody,
   scenario: DemoScenario,
-  size: number,
 ) {
   const payload = JSON.stringify(input);
-  const keys = Array.from({ length: size }, (_, i) =>
-    i === 0 ? key : key + "#" + i,
-  );
+  const planned =
+    scenario === "burst"
+      ? burstSteps.map((step, index) => ({
+          scenario: step.scenario,
+          burstIndex: index,
+          idempotencyKey: index === 0 ? key : key + "#" + index,
+        }))
+      : [{ scenario, burstIndex: null, idempotencyKey: key }];
+  const size = planned.length;
+  const byKey = new Map(planned.map((item) => [item.idempotencyKey, item]));
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${sessionId}))`);
     const existing = await tx
@@ -99,17 +105,29 @@ async function admit(
       .where(
         and(
           eq(events.sessionId, sessionId),
-          inArray(events.idempotencyKey, keys),
+          inArray(events.idempotencyKey, [...byKey.keys()]),
         ),
       )
       .orderBy(events.idempotencyKey);
     if (existing.length) {
+      const legacyBurst =
+        scenario === "burst" &&
+        existing.every(
+          ({ event }) =>
+            event.scenario === "burst" && event.burstIndex === null,
+        );
       if (
         existing.length !== size ||
-        existing.some(
-          ({ event }) =>
-            event.payload !== payload || event.scenario !== scenario,
-        )
+        existing.some(({ event }) => {
+          const expected = byKey.get(event.idempotencyKey);
+          return (
+            event.payload !== payload ||
+            (!legacyBurst &&
+              (!expected ||
+                event.scenario !== expected.scenario ||
+                event.burstIndex !== expected.burstIndex))
+          );
+        })
       )
         throw new Conflict(
           "Idempotency key already used with a different event",
@@ -138,17 +156,25 @@ async function admit(
     const inserted = await tx
       .insert(events)
       .values(
-        keys.map((idempotencyKey) => ({
+        planned.map((item) => ({
+          ...item,
           sessionId,
-          idempotencyKey,
           payload,
-          scenario,
         })),
       )
       .returning();
     return tx
       .insert(deliveries)
-      .values(inserted.map(({ id }) => ({ sessionId, eventId: id })))
+      .values(
+        inserted.map(({ id, burstIndex }) => ({
+          sessionId,
+          eventId: id,
+          availableAt:
+            burstIndex === null
+              ? undefined
+              : new Date(now + (burstSteps[burstIndex]?.delayMs ?? 0)),
+        })),
+      )
       .returning();
   });
 }
@@ -241,6 +267,7 @@ export async function snapshot(db: Database, sessionId: string) {
             createdAt: deliveries.createdAt,
           },
           scenario: events.scenario,
+          burstIndex: events.burstIndex,
           payload: events.payload,
         })
         .from(deliveries)
@@ -270,10 +297,11 @@ export async function snapshot(db: Database, sessionId: string) {
       const { bucket, now } = await readEventSlots(tx, sessionId);
       return {
         eventSlots: slotAvailability(bucket, now),
-        deliveries: rows.map(({ delivery, scenario, payload }) => ({
+        deliveries: rows.map(({ delivery, scenario, burstIndex, payload }) => ({
           payload,
           ...delivery,
           scenario,
+          burstIndex,
           attempts: history.filter(
             (attempt) => attempt.deliveryId === delivery.id,
           ),
@@ -341,7 +369,7 @@ export async function receive(
       delay:
         Boolean(created) &&
         (event.scenario === "lost-ack" || event.scenario === "retry-timeout"),
-      burst: event.scenario === "burst",
+      burst: event.scenario === "burst" || event.burstIndex !== null,
     };
   });
 }
