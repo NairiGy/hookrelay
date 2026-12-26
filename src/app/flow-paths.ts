@@ -34,15 +34,15 @@ export const nodes = {
     caption: "worker_runtime:embedded",
     icon: "cog",
     tone: "amber",
-    bounds: [342, 88, 220, 88],
+    bounds: [342, 88, 194, 88],
   },
   receiver: {
     title: "Webhook Receiver",
-    detail: "Verify SHA-256 signature",
+    detail: "Verify HMAC-SHA256",
     caption: "Deduplicate by event ID",
     icon: "shieldCheck",
     tone: "mint",
-    bounds: [594, 88, 220, 88],
+    bounds: [620, 88, 194, 88],
   },
   api: {
     title: "Next.js API",
@@ -63,7 +63,7 @@ export const nodes = {
   postgres: {
     title: "PostgreSQL",
     detail: "Events, runs & orders",
-    caption: "UNIQUE(order_id)",
+    caption: "UNIQUE(event_id)",
     icon: "database",
     tone: "sky",
     bounds: [932, 68, 152, 140],
@@ -85,16 +85,18 @@ type EdgeLabel = {
   step?: number;
   description?: string;
 };
-type Tone = "mint" | "amber" | "rose" | "cyan";
+type Tone = "mint" | "amber" | "rose" | "cyan" | "violet";
 
 export type Wire = {
-  kind: "external" | "internal" | "handoff";
+  kind: "external" | "internal";
   from: Port;
   to: Port;
   d: string;
   tone?: Tone;
   label?: EdgeLabel;
   branch?: true;
+  dotted?: true;
+  arrow?: false;
 };
 
 function port(
@@ -115,22 +117,23 @@ const ports = {
   browserIn: port("browser", "bottom", 78),
   apiIn: port("api", "left", 8),
   apiPersist: port("api", "right", 8),
+  apiStored: port("api", "right", 26),
   apiEnqueue: port("api", "right", 70),
   workerDispatch: port("worker", "right", 60),
   workerSend: port("worker", "right", 38),
+  workerResult: port("worker", "right", 81),
   receiverIn: port("receiver", "left", 38),
+  receiverResult: port("receiver", "left", 76),
   receiverCommit: port("receiver", "right", 38),
   receiverDuplicate: port("receiver", "right", 56),
-  receiverTimeout: port("receiver", "right", 68),
-  receiverReject: port("receiver", "right", 80),
+  receiverNotify: port("receiver", "right", 62),
   pgPersist: port("postgres", "left", 96),
   pgCommit: port("postgres", "left", 58),
-  pgOut: port("postgres", "bottom", 76),
+  pgDuplicate: port("postgres", "left", 76),
+  notificationJoin: { node: "redis", at: [900, 190] } satisfies Port,
+  redisNotify: port("redis", "left", 14),
   redisDispatch: port("redis", "left", 30),
   redisEnqueue: port("redis", "left", 66),
-  redisDuplicate: port("redis", "left", 78),
-  redisTimeout: port("redis", "left", 89),
-  redisReject: port("redis", "left", 100),
   redisSse: port("redis", "left", 116),
   sseIn: port("sse", "right", 50),
   sseOut: port("sse", "left", 50),
@@ -146,7 +149,7 @@ function external(
   from: Port,
   to: Port,
   via: Point[],
-  style: { tone: Tone; label: EdgeLabel } | { tone: Tone; branch: true },
+  style: Pick<Wire, "label" | "branch" | "dotted" | "arrow"> & { tone: Tone },
 ): Wire {
   return { kind: "external", from, to, d: line(from, to, via), ...style };
 }
@@ -155,10 +158,16 @@ function track(from: Port, to: Port): Wire {
   return { kind: "internal", from, to, d: line(from, to) };
 }
 
-// These sides are joined by the same rounded top corners as the HTML card.
-function acrossTop(from: Port, to: Port): Wire {
-  const [left, top] = nodes[from.node].bounds;
+// Cross between sides along the card border to leave its text clear.
+function acrossBorder(
+  from: Port,
+  to: Port,
+  side: "top" | "bottom" = "top",
+): Wire {
+  const [left, top, , height] = nodes[from.node].bounds;
   const radius = diagram.cardRadius;
+  const border = side === "top" ? top : top + height;
+  const corner = border + (side === "top" ? radius : -radius);
   const start = from.at[0];
   const end = to.at[0];
   const direction = start === left ? 1 : -1;
@@ -168,42 +177,37 @@ function acrossTop(from: Port, to: Port): Wire {
       "M" +
       from.at.join(" ") +
       " V" +
-      (top + radius) +
+      corner +
       " Q" +
       start +
       " " +
-      top +
+      border +
       " " +
       (start + direction * radius) +
       " " +
-      top +
+      border +
       " H" +
       (end - direction * radius) +
       " Q" +
       end +
       " " +
-      top +
+      border +
       " " +
       end +
       " " +
-      (top + radius) +
+      corner +
       " V" +
       to.at[1],
   };
-}
-
-function handoff(from: Port, to: Port, via: Point[] = []): Wire {
-  return { kind: "handoff", from, to, d: line(from, to, via) };
 }
 
 export const paths = {
   submit: external(ports.browserOut, ports.apiIn, [], {
     tone: "mint",
     label: {
-      text: "POST /run",
+      text: "POST /api/events",
       at: [270, 194],
       step: 1,
-      description: "Submits to POST /api/events in HookRelay.",
     },
   }),
   persist: external(
@@ -213,7 +217,17 @@ export const paths = {
       [905, 214],
       [905, 164],
     ],
-    { tone: "mint", label: { text: "Insert run record", at: [788, 196] } },
+    { tone: "mint", label: { text: "Store event + run", at: [788, 214] } },
+  ),
+  persistAck: external(
+    ports.pgPersist,
+    ports.apiStored,
+    [
+      [932, 192],
+      [916, 192],
+      [916, 232],
+    ],
+    { tone: "cyan", label: { text: "Run stored", at: [788, 232], step: 2 } },
   ),
   enqueue: external(
     ports.apiEnqueue,
@@ -243,11 +257,24 @@ export const paths = {
   ),
   send: external(ports.workerSend, ports.receiverIn, [], {
     tone: "mint",
-    label: { text: "HMAC", at: [578, 75], step: 5 },
+    label: {
+      text: "HMAC",
+      at: [
+        (ports.workerSend.at[0] + ports.receiverIn.at[0]) / 2,
+        ports.workerSend.at[1],
+      ],
+      step: 5,
+    },
   }),
   receipt: external(ports.receiverCommit, ports.pgCommit, [], {
     tone: "mint",
-    label: { text: "Dedup & commit", at: [873, 109], step: 6 },
+    label: {
+      text: "Dedup & commit",
+      at: [873, 109],
+      step: 6,
+      description:
+        "The receiver uses PostgreSQL to write or reuse the order by event ID.",
+    },
   }),
   sse: external(ports.redisSse, ports.sseIn, [], {
     tone: "cyan",
@@ -261,60 +288,130 @@ export const paths = {
       [313, 386],
       [120, 386],
     ],
-    { tone: "mint", label: { text: "SSE Telemetry", at: [218, 386], step: 8 } },
+    {
+      tone: "mint",
+      label: {
+        text: "SSE refresh",
+        at: [218, 386],
+        step: 8,
+        description:
+          "SSE sends a run ID. The browser then fetches GET /api/deliveries.",
+      },
+    },
   ),
 
-  duplicate: external(
-    ports.receiverDuplicate,
-    ports.redisDuplicate,
+  duplicate: external(ports.receiverDuplicate, ports.pgDuplicate, [], {
+    tone: "violet",
+    branch: true,
+  }),
+  duplicateReturn: external(
+    ports.pgDuplicate,
+    ports.receiverNotify,
     [
-      [845, 144],
-      [845, 330],
+      [932, 155],
+      [814, 155],
     ],
-    { tone: "mint", branch: true },
+    {
+      tone: "violet",
+      branch: true,
+    },
   ),
   retry: external(
-    ports.receiverTimeout,
-    ports.redisTimeout,
+    ports.receiverResult,
+    ports.workerResult,
     [
-      [865, 156],
-      [865, 341],
+      [604, 164],
+      [598, 169],
     ],
-    { tone: "amber", branch: true },
+    {
+      tone: "amber",
+      branch: true,
+      dotted: true,
+    },
   ),
   reject: external(
-    ports.receiverReject,
-    ports.redisReject,
+    ports.receiverResult,
+    ports.workerResult,
     [
-      [885, 168],
-      [885, 352],
+      [612, 164],
+      [606, 169],
     ],
-    { tone: "rose", branch: true },
+    {
+      tone: "rose",
+      branch: true,
+    },
+  ),
+  response: external(ports.receiverResult, ports.workerResult, [], {
+    tone: "cyan",
+    branch: true,
+  }),
+  receiverNotify: external(
+    ports.receiverNotify,
+    ports.notificationJoin,
+    [[900, 150]],
+    {
+      tone: "cyan",
+      dotted: true,
+      arrow: false,
+    },
+  ),
+  notifyRedis: external(
+    ports.notificationJoin,
+    ports.redisNotify,
+    [[900, 266]],
+    {
+      tone: "cyan",
+      dotted: true,
+    },
+  ),
+  workerNotify: external(
+    ports.workerResult,
+    ports.notificationJoin,
+    [
+      [547, 169],
+      [547, 190],
+    ],
+    {
+      tone: "cyan",
+      dotted: true,
+      arrow: false,
+      label: {
+        text: "Worker publishes",
+        at: [706, 190],
+        description:
+          "After saving the attempt result, the worker publishes a status update to Redis.",
+      },
+    },
   ),
 
-  apiAdmit: acrossTop(ports.apiIn, ports.apiPersist),
-  apiQueue: track(ports.apiPersist, ports.apiEnqueue),
+  apiAdmit: acrossBorder(ports.apiIn, ports.apiPersist),
+  apiQueue: track(ports.apiStored, ports.apiEnqueue),
   redisDispatch: track(ports.redisEnqueue, ports.redisDispatch),
-  redisRetry: track(ports.redisTimeout, ports.redisDispatch),
+  redisRetry: track(ports.redisNotify, ports.redisDispatch),
+  redisNotifySse: track(ports.redisNotify, ports.redisSse),
   redisQueueSse: track(ports.redisEnqueue, ports.redisSse),
-  redisDuplicateSse: track(ports.redisDuplicate, ports.redisSse),
-  redisRetrySse: track(ports.redisTimeout, ports.redisSse),
-  redisRejectSse: track(ports.redisReject, ports.redisSse),
   workerSign: track(ports.workerDispatch, ports.workerSend),
-  receiverCommit: acrossTop(ports.receiverIn, ports.receiverCommit),
-  receiverDuplicate: acrossTop(ports.receiverIn, ports.receiverDuplicate),
-  receiverTimeout: acrossTop(ports.receiverIn, ports.receiverTimeout),
-  receiverReject: acrossTop(ports.receiverIn, ports.receiverReject),
-  ssePublish: acrossTop(ports.sseIn, ports.sseOut),
+  receiverCommit: acrossBorder(ports.receiverIn, ports.receiverCommit),
+  receiverDuplicate: acrossBorder(ports.receiverIn, ports.receiverDuplicate),
+  receiverResult: track(ports.receiverIn, ports.receiverResult),
+  ssePublish: acrossBorder(ports.sseIn, ports.sseOut),
 
-  persistAck: handoff(ports.pgPersist, ports.apiPersist, [
-    [905, 164],
-    [905, 214],
-  ]),
-  receiptReturn: handoff(ports.pgCommit, ports.receiverCommit),
-  receiptTimeout: track(ports.receiverCommit, ports.receiverTimeout),
-  receiptNotify: handoff(ports.pgCommit, ports.redisSse),
-  attemptNotify: handoff(ports.receiverIn, ports.redisSse),
+  receiptReturn: external(
+    ports.pgCommit,
+    ports.receiverNotify,
+    [
+      [932, 135],
+      [814, 135],
+    ],
+    {
+      tone: "cyan",
+    },
+  ),
+  receiverAcknowledgment: acrossBorder(
+    ports.receiverNotify,
+    ports.receiverResult,
+    "bottom",
+  ),
 } satisfies Record<string, Wire>;
 
 export type Edge = keyof typeof paths;
@@ -329,8 +426,8 @@ export function trace(
     ? []
     : ["submit", "apiAdmit", "persist", "persistAck", "apiQueue"];
   const queued = waiting || run.attempts.length > 0;
-  if (queued) edges.push("enqueue");
-  let notify: Edge = "redisQueueSse";
+  if (queued && !automatic) edges.push("enqueue");
+  let notify: Edge[] = ["redisQueueSse"];
   for (const [index, attempt] of run.attempts.entries()) {
     edges.push(
       index ? "redisRetry" : "redisDispatch",
@@ -338,10 +435,12 @@ export function trace(
       "workerSign",
       "send",
     );
-    if (attempt.receipt === "created") {
-      edges.push("receiverCommit", "receipt");
-      notify = "receiptNotify";
-    }
+    const hasReceipt =
+      attempt.receipt === "created" || attempt.receipt === "duplicate";
+    if (attempt.receipt === "created")
+      edges.push("receiverCommit", "receipt", "receiptReturn");
+    else if (attempt.receipt === "duplicate")
+      edges.push("receiverDuplicate", "duplicate", "duplicateReturn");
     if (attempt.outcome === "sending") continue;
     if (
       attempt.outcome === "timeout" ||
@@ -349,24 +448,24 @@ export function trace(
       run.status === "retrying"
     ) {
       edges.push(
-        ...(attempt.receipt === "created"
-          ? (["receiptReturn", "receiptTimeout"] as const)
-          : (["receiverTimeout"] as const)),
+        hasReceipt ? "receiverAcknowledgment" : "receiverResult",
         "retry",
+        "workerNotify",
+        "notifyRedis",
       );
-      notify = "redisRetrySse";
-    } else if (attempt.receipt === "duplicate") {
-      edges.push("receiverDuplicate", "duplicate");
-      notify = "redisDuplicateSse";
-    } else if (attempt.httpStatus === 401) {
-      edges.push("receiverReject", "reject");
-      notify = "redisRejectSse";
-    } else if (attempt.receipt !== "created") {
-      notify = "attemptNotify";
+      notify = ["redisNotifySse"];
+    } else if (hasReceipt) {
+      notify = ["receiverNotify", "notifyRedis", "redisNotifySse"];
+    } else {
+      edges.push(
+        "receiverResult",
+        attempt.httpStatus === 401 ? "reject" : "response",
+      );
+      notify = ["workerNotify", "notifyRedis", "redisNotifySse"];
     }
   }
   if (terminal(run.status) && observedUpdate && run.attempts.length) {
-    edges.push(notify, "sse", "ssePublish", "browserPush");
+    edges.push(...notify, "sse", "ssePublish", "browserPush");
   }
   return edges;
 }

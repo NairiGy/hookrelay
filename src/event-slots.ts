@@ -1,6 +1,5 @@
 export const EVENT_SLOT_CAPACITY = 30;
 export const EVENT_SLOT_REFILL_MS = 2000;
-export const BURST_EVENT_SLOTS = 5;
 
 export type EventSlotBucket = { slots: number; nextRefillAt: number | null };
 export type EventSlotAvailability = {

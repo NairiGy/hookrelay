@@ -27,6 +27,7 @@ export const events = pgTable(
     idempotencyKey: text("idempotency_key").notNull(),
     payload: text("payload").notNull(),
     scenario: text("scenario", { enum: demoScenarios }).notNull(),
+    burstIndex: integer("burst_index"),
     createdAt: time("created_at").defaultNow().notNull(),
   },
   (table) => [unique().on(table.sessionId, table.idempotencyKey)],

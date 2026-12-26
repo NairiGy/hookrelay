@@ -70,13 +70,14 @@ export function makeService(config: Settings, send: typeof fetch = fetch) {
       },
     );
   }
-  async function enqueueBurst(batch: DeliveryJob[]) {
+  async function enqueueBurst(batch: (DeliveryJob & { availableAt: Date })[]) {
     await queue.addBulk(
-      batch.map(({ id, run, sessionId }) => ({
+      batch.map(({ id, run, sessionId, availableAt }) => ({
         name: "deliver",
         data: { id, run, sessionId },
         opts: {
           jobId: jobId(id, run),
+          delay: Math.max(0, availableAt.getTime() - Date.now()),
           removeOnComplete: true,
           removeOnFail: true,
         },
@@ -88,11 +89,16 @@ export function makeService(config: Settings, send: typeof fetch = fetch) {
       const ids = deliveries.map(({ id, run }) => jobId(id, run));
       if (!ids.length) return { waiting: 0, runIds: [] };
       const pipeline = fast.pipeline();
-      for (const id of ids) pipeline.lpos(queue.toKey("wait"), id);
+      for (const id of ids) {
+        pipeline.lpos(queue.toKey("wait"), id);
+        pipeline.zscore(queue.toKey("delayed"), id);
+      }
       const states = await pipeline.exec();
       if (!states || states.some(([error]) => error)) return null;
       const runIds = ids.filter(
-        (_, index) => typeof states[index]?.[1] === "number",
+        (_, index) =>
+          typeof states[2 * index]?.[1] === "number" ||
+          typeof states[2 * index + 1]?.[1] === "string",
       );
       return { waiting: runIds.length, runIds };
     } catch {

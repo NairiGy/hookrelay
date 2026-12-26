@@ -1,16 +1,18 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { burstSteps } from "../burst";
 import { diagram, lanes, nodes, paths } from "./flow-paths";
-import type { Edge, Wire } from "./flow-paths";
+import type { Edge, Node, Wire } from "./flow-paths";
 import { Icon } from "./console-icon";
-import { runLabel, terminal } from "./runs";
+import { outcome, runLabel, terminal } from "./runs";
 import type { Run } from "./runs";
 
 interface Packet {
   run: Run;
   route: Edge[];
 }
+const burstPacketGapMs = 160;
 const wires = Object.entries(paths) as [Edge, Wire][];
 function diagramBox([x, y, width, height]: readonly [
   number,
@@ -34,12 +36,75 @@ function watchMotion(listener: () => void) {
   return () => media.removeEventListener("change", listener);
 }
 
+type OutcomeHighlight = {
+  tone: "delivered" | "deduplicated" | "retrying" | "failed";
+  node: Node;
+  label: string;
+  edges: Edge[];
+  showRetry?: boolean;
+};
+
+function outcomeHighlight(run: Run | undefined): OutcomeHighlight | undefined {
+  switch (run?.status) {
+    case "delivered": {
+      const showRetry = run.attempts.length > 1;
+      return outcome(run) === "Deduplicated"
+        ? {
+            tone: "deduplicated",
+            node: "receiver",
+            label: showRetry
+              ? "Retried · Order reused"
+              : "Existing order reused",
+            edges: ["duplicate", "duplicateReturn"],
+            showRetry,
+          }
+        : {
+            tone: "delivered",
+            node: "postgres",
+            label: showRetry ? "Retried · Order written" : "Order written",
+            edges: ["receipt"],
+            showRetry,
+          };
+    }
+    case "retrying":
+      return {
+        tone: "retrying",
+        node: "redis",
+        label: "Retry scheduled",
+        edges: ["retry"],
+      };
+    case "failed": {
+      const last = run.attempts.at(-1);
+      if (last?.httpStatus === 401)
+        return {
+          tone: "failed",
+          node: "receiver",
+          label: "401 · Signature rejected",
+          edges: ["reject"],
+        };
+      if (last?.outcome === "timeout")
+        return {
+          tone: "failed",
+          node: last.receipt ? "receiver" : "worker",
+          label: "Acknowledgment timed out",
+          edges: ["retry"],
+        };
+      return {
+        tone: "failed",
+        node: last?.httpStatus != null || last?.receipt ? "receiver" : "worker",
+        label: "Delivery failed",
+        edges: ["response"],
+      };
+    }
+  }
+}
+
 export default function ArchitectureFlow({
   selected,
   packets,
   queue,
 }: {
-  selected: Edge[];
+  selected?: Packet;
   packets: Packet[];
   queue: string;
 }) {
@@ -48,7 +113,10 @@ export default function ArchitectureFlow({
   const edges = useRef(new Map<Edge, SVGPathElement>());
   const particles = useRef(new Map<string, SVGGElement>());
   const progress = useRef(
-    new Map<string, { distance: number; route: Edge[]; finishedAt?: number }>(),
+    new Map<
+      string,
+      { distance: number; route: Edge[]; startsAt: number; finishedAt?: number }
+    >(),
   );
   const lengths = useRef(new WeakMap<SVGPathElement, number>());
   const [finished, markFinished] = useState<Set<string>>(() => new Set());
@@ -57,33 +125,74 @@ export default function ArchitectureFlow({
 
   useEffect(() => {
     if (!moving.length) return;
+    const burstSizes = new Map<number, number>();
+    const launches = moving.map((packet) => {
+      const { run } = packet;
+      if (run.number !== 1) return { ...packet, delay: 0 };
+      const { burstIndex } = run.delivery;
+      if (burstIndex != null)
+        return { ...packet, delay: burstSteps[burstIndex]?.delayMs ?? 0 };
+      if (run.delivery.scenario !== "burst") return { ...packet, delay: 0 };
+      // Older all-Happy-Path bursts share a timestamp and lack a stored index.
+      const position = burstSizes.get(run.time) ?? 0;
+      burstSizes.set(run.time, position + 1);
+      return { ...packet, delay: position * burstPacketGapMs };
+    });
     let last = performance.now();
     let frame = 0;
+    function lengthOf(path: SVGPathElement) {
+      const length = lengths.current.get(path) ?? path.getTotalLength();
+      lengths.current.set(path, length);
+      return length;
+    }
     function tick(now: number) {
       const advance = Math.min(now - last, 45) * 0.3;
       last = now;
       const newlyFinished: string[] = [];
-      for (const { run, route } of moving) {
+      for (const { run, route, delay } of launches) {
         const node = particles.current.get(run.id);
         const state = progress.current.get(run.id) ?? {
           distance: 0,
           route: [],
+          startsAt: now + delay,
         };
-        // A queue observation can vanish before the next durable attempt is read.
-        // Extend the continuous prefix instead of moving a packet back to an earlier step.
-        if (state.route.every((edge, index) => edge === route[index]))
+        progress.current.set(run.id, state);
+        if (now < state.startsAt) continue;
+        const fork = state.route.findIndex(
+          (edge, index) => edge !== route[index],
+        );
+        if (fork === -1) {
           state.route = route;
+        } else if (route[fork]) {
+          const sharedDistance = state.route
+            .slice(0, fork)
+            .reduce((sum, edge) => {
+              const path = edges.current.get(edge);
+              return sum + (path ? lengthOf(path) : 0);
+            }, 0);
+          if (state.distance <= sharedDistance) {
+            state.route = route;
+          } else if (state.route.at(-1) === "notifyRedis") {
+            // A late receipt can revise a retry branch already in motion.
+            // Rejoin the updated trace at the same Redis arrival.
+            let visits = state.route.filter(
+              (edge) => edge === "notifyRedis",
+            ).length;
+            const rejoin = route.findIndex(
+              (edge) => edge === "notifyRedis" && --visits === 0,
+            );
+            if (rejoin >= fork && route[rejoin + 1])
+              state.route = [...state.route, ...route.slice(rejoin + 1)];
+          }
+        }
         const geometry = state.route.flatMap((key) => {
           const path = edges.current.get(key);
           if (!path) return [];
-          const length = lengths.current.get(path) ?? path.getTotalLength();
-          lengths.current.set(path, length);
-          return [{ path, length }];
+          return [{ path, length: lengthOf(path) }];
         });
         if (!node || !geometry.length) continue;
         const total = geometry.reduce((sum, step) => sum + step.length, 0);
         state.distance = Math.min(state.distance + advance, total);
-        progress.current.set(run.id, state);
         node.setAttribute("data-trace", state.route.join(","));
         let distance = state.distance;
         for (const { path, length } of geometry) {
@@ -97,8 +206,7 @@ export default function ArchitectureFlow({
               "data-progress",
               String(Math.round(state.distance)),
             );
-            node.style.visibility =
-              path.dataset.handoff === "true" ? "hidden" : "visible";
+            node.style.visibility = "visible";
             break;
           }
           distance -= length;
@@ -116,25 +224,25 @@ export default function ArchitectureFlow({
     return () => cancelAnimationFrame(frame);
   }, [moving]);
 
-  const selectedSet = new Set(selected);
+  const selectedRoute = selected?.route ?? [];
+  const selectedSet = new Set(selectedRoute);
+  const highlight = outcomeHighlight(selected?.run);
+  const animatedEdges = new Set(moving.flatMap(({ route }) => route));
+  function edgeFocus(edge: Edge) {
+    if (!selectedSet.has(edge)) return;
+    if (highlight?.edges.includes(edge)) return "outcome";
+    if (edge === "retry" && highlight?.showRetry) return "retry";
+  }
   return (
     <section
       className="panel flow-panel"
       aria-label="Live Architecture Flow"
-      data-selected-trace={selected.join(",")}
+      data-selected-trace={selectedRoute.join(",")}
+      data-selected-outcome={highlight?.tone}
+      data-inspecting={Boolean(selected) || undefined}
     >
       <div className="panel-head">
-        <div>
-          <h2>
-            <span className="flow-icon" aria-hidden="true">
-              <Icon name="flow" />
-            </span>
-            Live Architecture Flow
-          </h2>
-          <span className="flow-stack" aria-hidden="true">
-            // Next.js + BullMQ + PostgreSQL + Redis + SSE
-          </span>
-        </div>
+        <h2>Live Architecture Flow</h2>
         <button
           type="button"
           className="compact"
@@ -151,7 +259,8 @@ export default function ArchitectureFlow({
       {shown && (
         <>
           <p className="flow-hint">
-            Paths follow recorded events. Packet speed is for readability.
+            Receiver and worker publish status updates. SSE signals the browser
+            to refresh deliveries.
           </p>
           <div
             className="diagram-scroll"
@@ -175,6 +284,7 @@ export default function ArchitectureFlow({
                   className="flow-node"
                   data-node={id}
                   data-tone={node.tone}
+                  data-outcome-node={highlight?.node === id || undefined}
                   key={id}
                   style={diagramBox(node.bounds)}
                 >
@@ -190,7 +300,7 @@ export default function ArchitectureFlow({
                       className="node-caption"
                       title={
                         id === "postgres"
-                          ? "Orders have unique IDs. Receiver deduplication uses the unique event ID."
+                          ? "demo_orders.event_id is unique. The receiver reuses the order for the same event."
                           : undefined
                       }
                     >
@@ -198,7 +308,14 @@ export default function ArchitectureFlow({
                     </small>
                   )}
                   {id === "redis" && (
-                    <span className="node-queue">Queue: {queue}</span>
+                    <span className="node-queue" data-testid="queue">
+                      Queue: {queue}
+                    </span>
+                  )}
+                  {highlight?.node === id && (
+                    <span className="flow-outcome-label">
+                      {highlight.label}
+                    </span>
                   )}
                 </div>
               ))}
@@ -210,7 +327,16 @@ export default function ArchitectureFlow({
                 aria-label="Webhook delivery routes between the dashboard, application, database, and queue"
               >
                 <defs>
-                  {["mint", "amber", "cyan", "rose"].map((tone) => (
+                  {[
+                    "mint",
+                    "amber",
+                    "cyan",
+                    "rose",
+                    "violet",
+                    "selected",
+                    "muted",
+                    "retry-focus",
+                  ].map((tone) => (
                     <marker
                       key={tone}
                       id={"architecture-arrow-" + tone}
@@ -222,41 +348,62 @@ export default function ArchitectureFlow({
                       markerUnits="userSpaceOnUse"
                       orient="auto"
                     >
-                      <polygon data-tone={tone} points="0,0 8,4 0,8" />
+                      <polygon
+                        data-tone={tone}
+                        data-selected-arrow={tone === "selected" || undefined}
+                        data-muted-arrow={tone === "muted" || undefined}
+                        data-retry-arrow={tone === "retry-focus" || undefined}
+                        points="0,0 8,4 0,8"
+                      />
                     </marker>
                   ))}
                 </defs>
-                {wires.map(([edge, { d, from, to, kind, tone, branch }]) => {
-                  const active = selectedSet.has(edge);
-                  const visible = kind === "external" && (!branch || active);
-                  return (
-                    <path
-                      key={edge}
-                      id={"architecture-edge-" + edge}
-                      className="flow-wire"
-                      d={d}
-                      data-edge={edge}
-                      data-kind={kind}
-                      data-handoff={
-                        edge === "receiptNotify" || edge === "attemptNotify"
-                      }
-                      data-from={from.node}
-                      data-to={to.node}
-                      data-tone={tone}
-                      data-branch={branch}
-                      data-highlighted={active}
-                      markerEnd={
-                        visible
-                          ? "url(#architecture-arrow-" + tone + ")"
-                          : undefined
-                      }
-                      ref={(path) => {
-                        if (path) edges.current.set(edge, path);
-                        else edges.current.delete(edge);
-                      }}
-                    />
-                  );
-                })}
+                {wires.map(
+                  ([
+                    edge,
+                    { d, from, to, kind, tone, branch, dotted, arrow },
+                  ]) => {
+                    const active = selectedSet.has(edge);
+                    const focus = edgeFocus(edge);
+                    const markerTone =
+                      focus === "outcome"
+                        ? "selected"
+                        : focus === "retry"
+                          ? "retry-focus"
+                          : selected
+                            ? "muted"
+                            : tone;
+                    const visible =
+                      !branch || active || animatedEdges.has(edge);
+                    return (
+                      <path
+                        key={edge}
+                        id={"architecture-edge-" + edge}
+                        className="flow-wire"
+                        d={d}
+                        data-edge={edge}
+                        data-kind={kind}
+                        data-from={from.node}
+                        data-to={to.node}
+                        data-tone={tone}
+                        data-branch={branch}
+                        data-dotted={dotted}
+                        data-visible={visible}
+                        data-highlighted={active}
+                        data-focus={focus}
+                        markerEnd={
+                          kind === "external" && visible && arrow !== false
+                            ? "url(#architecture-arrow-" + markerTone + ")"
+                            : undefined
+                        }
+                        ref={(path) => {
+                          if (path) edges.current.set(edge, path);
+                          else edges.current.delete(edge);
+                        }}
+                      />
+                    );
+                  },
+                )}
                 {wires.map(([edge, { label, tone }]) => {
                   if (!label) return null;
                   const width =
@@ -267,6 +414,7 @@ export default function ArchitectureFlow({
                       key={edge}
                       data-tone={tone}
                       data-active={selectedSet.has(edge)}
+                      data-focus={edgeFocus(edge)}
                       transform={"translate(" + label.at.join(" ") + ")"}
                     >
                       {label.description && <title>{label.description}</title>}
@@ -298,13 +446,16 @@ export default function ArchitectureFlow({
                     className="packet"
                     data-testid="packet"
                     data-run-id={run.id}
+                    data-scenario={run.delivery.scenario}
                     style={{ visibility: "hidden" }}
                     ref={(node) => {
                       if (node) particles.current.set(run.id, node);
                       else particles.current.delete(run.id);
                     }}
                   >
-                    {moving.length > 1 || run.delivery.scenario === "burst" ? (
+                    {moving.length > 1 ||
+                    run.delivery.burstIndex != null ||
+                    run.delivery.scenario === "burst" ? (
                       <circle r="5" data-kind="orb" />
                     ) : (
                       <>

@@ -32,20 +32,10 @@ const shapes = {
       <path d="M3 11a9 9 0 1 1 2.7 7M3 5v6h6" />
     </>
   ),
-  play: <path d="m8 4 12 8-12 8Z" />,
-  pause: <path d="M9 5v14m6-14v14" />,
   radio: (
     <>
       <circle cx="12" cy="12" r="2" />
       <path d="M16.2 7.8a6 6 0 0 1 0 8.4m-8.4 0a6 6 0 0 1 0-8.4m11.3-2.9a10 10 0 0 1 0 14.2m-14.2 0a10 10 0 0 1 0-14.2" />
-    </>
-  ),
-  flow: (
-    <>
-      <rect x="3" y="3" width="5" height="5" rx="1" />
-      <rect x="16" y="16" width="5" height="5" rx="1" />
-      <rect x="3" y="16" width="5" height="5" rx="1" />
-      <path d="M5.5 8v8m0-4h13v4" />
     </>
   ),
   next: (
@@ -88,6 +78,7 @@ const shapes = {
   ),
   layers: <path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5" />,
   chevron: <path d="m6 9 6 6 6-6" />,
+  externalLink: <path d="M13 5h6v6m0-6-8 8m7 1v5H5V6h5" />,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof shapes;

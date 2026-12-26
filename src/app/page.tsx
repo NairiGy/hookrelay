@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { BURST_EVENT_SLOTS } from "../burst";
 import {
-  BURST_EVENT_SLOTS,
   EVENT_SLOT_CAPACITY,
   fullEventSlotBucket,
   refillEventSlots,
@@ -40,7 +40,7 @@ const scenarioActions: {
   icon: IconName;
 }[] = [
   { kind: "normal", title: "Happy Path", tone: "mint", icon: "check" },
-  { kind: "duplicate", title: "Duplicate Event", tone: "mint", icon: "copy" },
+  { kind: "duplicate", title: "Duplicate Event", tone: "violet", icon: "copy" },
   {
     kind: "retry-timeout",
     title: "Timeout + Retry",
@@ -48,13 +48,13 @@ const scenarioActions: {
     icon: "clock",
   },
   { kind: "invalid-hmac", title: "Invalid HMAC", tone: "red", icon: "shield" },
-  { kind: "burst", title: "Burst (5×)", tone: "blue", icon: "zap" },
   {
     kind: "lost-ack",
-    title: "Simulate lost acknowledgment",
+    title: "Lost Ack",
     tone: "amber",
     icon: "clock",
   },
+  { kind: "burst", title: "Burst (5×)", tone: "blue", icon: "zap" },
 ];
 
 function Inspector({
@@ -298,13 +298,10 @@ function Inspector({
 export default function Dashboard() {
   const [live, setLive] = useState<Snapshot>(blank);
   const [eventSlots, setEventSlots] = useState(fullEventSlotBucket);
-  const [paused, setPaused] = useState<Snapshot>();
   const [ready, setReady] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [connected, setConnected] = useState(false);
   const [selectedId, select] = useState("");
-  const [hoveredId, hover] = useState("");
-  const [focusedId, focus] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
@@ -422,14 +419,8 @@ export default function Dashboard() {
     return () => clearTimeout(timer);
   }, [eventSlots]);
 
-  const display = paused ?? live;
   const liveRuns = runsOf(live);
-  const displayed = runsOf(display);
-  const displayIds = new Set(displayed.map(({ id }) => id));
-  const buffer = paused
-    ? liveRuns.filter(({ id }) => !displayIds.has(id)).length
-    : 0;
-  const rows = displayed.filter(
+  const rows = liveRuns.filter(
     ({ status }) =>
       filter === "all" ||
       (filter === "active"
@@ -438,12 +429,10 @@ export default function Dashboard() {
           ? status === "delivered"
           : status === "failed"),
   );
-  const selected = rows.find(({ id }) => id === selectedId) ?? rows[0];
-  const order = display.orders.find(
+  const selected = liveRuns.find(({ id }) => id === selectedId);
+  const order = live.orders.find(
     ({ eventId }) => eventId === selected?.delivery.eventId,
   );
-  const highlighted =
-    rows.find(({ id }) => id === (hoveredId || focusedId)) ?? selected;
   const scope = live.queue ? String(live.queue.waiting) : "—";
   const { slots } = eventSlots;
   const packets = liveRuns
@@ -500,10 +489,7 @@ export default function Dashboard() {
         result.runId,
       ];
       setAnimated((prior) => new Set([...prior, ...ids]));
-      if (!paused) {
-        select(result.runId);
-        setFilter("all");
-      }
+      setFilter("all");
       await refresh();
     } catch (error) {
       setNotice(
@@ -516,13 +502,6 @@ export default function Dashboard() {
     }
   }
 
-  function togglePause() {
-    if (paused) {
-      setPaused(undefined);
-      void refresh();
-    } else setPaused(live);
-  }
-
   return (
     <main className="console">
       <header className="command-bar">
@@ -532,92 +511,77 @@ export default function Dashboard() {
               <Icon name="activity" />
             </span>
             <div>
-              <strong>HookRelay</strong>
-              <small>Webhook observability</small>
+              <strong>Webhook Delivery Engine</strong>
+              <small>
+                Idempotent queue, HMAC signing &amp; live SSE telemetry
+              </small>
             </div>
           </div>
-          <div className="health" role="status">
-            <i data-ready={ready} />
-            {ready ? "Engine ready" : "Engine waking"}
+          <div className="top-actions">
+            <div className="health" role="status">
+              <i data-ready={ready} aria-hidden="true" />
+              {ready ? "Engine ready" : "Engine waking"}
+            </div>
+            <a
+              className="repository-link"
+              href="https://github.com/NairiGy/hookrelay"
+            >
+              GitHub
+              <Icon name="externalLink" />
+            </a>
           </div>
         </div>
-        <ol className="pipeline" aria-label="Webhook pipeline">
-          <li>
-            <span aria-hidden="true">
-              <Icon name="check" />
-            </span>
-            <div>
-              <strong>API Ingest</strong>
-              <small>Store and enqueue</small>
-            </div>
-          </li>
-          <li>
-            <span aria-hidden="true">
-              <Icon name="check" />
-            </span>
-            <div>
-              <strong>BullMQ Worker</strong>
-              <small>Sign and send</small>
-            </div>
-          </li>
-          <li>
-            <span aria-hidden="true">
-              <Icon name="check" />
-            </span>
-            <div>
-              <strong>Receiver</strong>
-              <small>Verify and deduplicate</small>
-            </div>
-          </li>
-          <li data-live={connected}>
-            <span aria-hidden="true">
-              <Icon name="radio" />
-            </span>
-            <div>
-              <strong>SSE Stream</strong>
-              <small>Push live updates</small>
-            </div>
-          </li>
-        </ol>
         <section className="trigger-panel" aria-label="Trigger scenarios">
           <div className="panel-head">
             <div>
               <h1>Trigger scenario</h1>
             </div>
             <div className="capacity">
-              <strong>
-                {slots} of {EVENT_SLOT_CAPACITY} event slots left
-              </strong>
               <span role="status">
                 {slots === 0
                   ? "Cooling down — slots refilling..."
                   : slots < BURST_EVENT_SLOTS
                     ? "Burst needs five slots. One slot refills every 2 seconds."
-                    : "One slot refills every 2 seconds."}
+                    : slots < EVENT_SLOT_CAPACITY
+                      ? "One slot refills every 2 seconds."
+                      : null}
               </span>
+              <strong className="slot-pill">
+                {slots}/{EVENT_SLOT_CAPACITY} slots
+              </strong>
             </div>
           </div>
           <div className="scenario-actions">
             {scenarioActions.map(({ kind, title, tone, icon }) => (
-              <button
-                key={kind}
-                type="button"
-                data-tone={tone}
-                disabled={
-                  !loaded ||
-                  pending ||
-                  slots < (kind === "burst" ? BURST_EVENT_SLOTS : 1)
-                }
-                aria-describedby={kind === "burst" ? "burst-help" : undefined}
-                onClick={() => {
-                  void submit(kind);
-                }}
-              >
-                <span className="action-icon" aria-hidden="true">
-                  <Icon name={icon} />
-                </span>
-                {title}
-              </button>
+              <Fragment key={kind}>
+                <button
+                  type="button"
+                  data-scenario={kind}
+                  data-tone={tone}
+                  disabled={
+                    !loaded ||
+                    pending ||
+                    slots < (kind === "burst" ? BURST_EVENT_SLOTS : 1)
+                  }
+                  aria-label={
+                    kind === "lost-ack"
+                      ? "Lost Ack (Simulate lost acknowledgment)"
+                      : undefined
+                  }
+                  aria-describedby={kind === "burst" ? "burst-help" : undefined}
+                  onClick={() => {
+                    void submit(kind);
+                  }}
+                >
+                  <span className="action-icon" aria-hidden="true">
+                    <Icon name={icon} />
+                  </span>
+                  {title}
+                </button>
+                {kind === "normal" && (
+                  <span className="scenario-divider" aria-hidden="true" />
+                )}
+              </Fragment>
             ))}
           </div>
           <span className="sr-only" id="burst-help">
@@ -632,41 +596,24 @@ export default function Dashboard() {
       </header>
       <ArchitectureFlow
         selected={
-          highlighted
-            ? trace(
-                highlighted,
-                observedWaiting.has(highlighted.id),
-                observed.has(highlighted.id),
-              )
-            : []
+          selected && {
+            run: selected,
+            route: trace(
+              selected,
+              observedWaiting.has(selected.id),
+              observed.has(selected.id),
+            ),
+          }
         }
         packets={packets}
         queue={scope}
       />
       <div className="workspace">
-        <section className="panel stream" aria-label="Task Runs Stream">
-          <div className="panel-head">
-            <div>
-              <h2>Task Runs Stream</h2>
-            </div>
-            <div className="stream-actions">
-              <span className="badge" data-testid="queue">
-                Queue: {scope}
-              </span>
-              <button type="button" className="compact" onClick={togglePause}>
-                <span className="action-icon" aria-hidden="true">
-                  <Icon name={paused ? "play" : "pause"} />
-                </span>
-                {paused ? "Resume stream" : "Pause stream"}
-              </button>
-            </div>
-          </div>
+        <section className="panel stream" aria-labelledby="delivery-runs-title">
+          <h2 id="delivery-runs-title">Delivery Runs</h2>
           <div className="stream-meta">
             <span className="stream-connection" data-connected={connected}>
               {connected ? "Live updates" : "Connecting"}
-            </span>
-            <span aria-live="polite" data-testid="buffer">
-              {paused ? buffer + " buffered" : ""}
             </span>
             <span className="run-count">
               {rows.length} {rows.length === 1 ? "run" : "runs"}
@@ -675,11 +622,7 @@ export default function Dashboard() {
               <span className="sr-only">Filter runs</span>
               <select
                 value={filter}
-                onChange={(event) => {
-                  setFilter(event.target.value as Filter);
-                  hover("");
-                  focus("");
-                }}
+                onChange={(event) => setFilter(event.target.value as Filter)}
               >
                 <option value="all">All runs</option>
                 <option value="active">In progress</option>
@@ -701,12 +644,7 @@ export default function Dashboard() {
                     aria-pressed={selected?.id === run.id}
                     aria-controls="inspector"
                     onClick={() => select(run.id)}
-                    onMouseEnter={() => hover(run.id)}
-                    onMouseLeave={() => hover("")}
-                    onFocus={() => focus(run.id)}
-                    onBlur={() => focus("")}
                   >
-                    <span className="run-indicator" aria-hidden="true" />
                     <span className="run-description">
                       <strong>{scenarioLabel[run.delivery.scenario]}</strong>
                       <small>
@@ -732,7 +670,7 @@ export default function Dashboard() {
           ) : (
             <p className="empty">
               {loaded
-                ? displayed.length
+                ? liveRuns.length
                   ? "No runs match this filter."
                   : "Trigger a delivery to see its route and outcome."
                 : "Loading deliveries…"}
@@ -740,13 +678,13 @@ export default function Dashboard() {
           )}
           <div className="order-tally">
             <span>Receiver orders in this session</span>
-            <strong data-testid="orders">{display.orders.length}</strong>
+            <strong data-testid="orders">{live.orders.length}</strong>
           </div>
         </section>
         <Inspector
           run={selected}
           orderId={order?.id}
-          pending={pending || Boolean(paused)}
+          pending={pending}
           canCreateEvent={slots > 0}
           action={(action) => {
             void submit(action);
