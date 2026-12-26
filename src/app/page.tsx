@@ -1,8 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import {
+  BURST_EVENT_SLOTS,
+  EVENT_SLOT_CAPACITY,
+  fullEventSlotBucket,
+  refillEventSlots,
+  type EventSlotAvailability,
+} from "../event-slots";
 import ArchitectureFlow from "./architecture-flow";
 import { trace } from "./flow-paths";
+import { Icon, type IconName } from "./console-icon";
 import {
   attemptLabel,
   clock,
@@ -19,25 +27,47 @@ type Action = Scenario | ReplayAction;
 type Filter = "all" | "active" | "failed" | "finished";
 type Tab = "attempts" | "payload" | "headers";
 
-const blank: Snapshot = { deliveries: [], orders: [], queue: null };
-const scenarioActions: { kind: Scenario; title: string; tone?: string }[] = [
-  { kind: "normal", title: "Happy Path", tone: "mint" },
-  { kind: "duplicate", title: "Duplicate Event", tone: "violet" },
-  { kind: "retry-timeout", title: "Timeout + Retry", tone: "amber" },
-  { kind: "invalid-hmac", title: "Invalid HMAC", tone: "red" },
-  { kind: "burst", title: "Burst (5×)", tone: "blue" },
-  { kind: "lost-ack", title: "Simulate lost acknowledgment" },
+const blank: Snapshot = {
+  deliveries: [],
+  orders: [],
+  queue: null,
+  eventSlots: { slots: EVENT_SLOT_CAPACITY, nextRefillInMs: null },
+};
+const scenarioActions: {
+  kind: Scenario;
+  title: string;
+  tone: string;
+  icon: IconName;
+}[] = [
+  { kind: "normal", title: "Happy Path", tone: "mint", icon: "check" },
+  { kind: "duplicate", title: "Duplicate Event", tone: "mint", icon: "copy" },
+  {
+    kind: "retry-timeout",
+    title: "Timeout + Retry",
+    tone: "amber",
+    icon: "clock",
+  },
+  { kind: "invalid-hmac", title: "Invalid HMAC", tone: "red", icon: "shield" },
+  { kind: "burst", title: "Burst (5×)", tone: "blue", icon: "zap" },
+  {
+    kind: "lost-ack",
+    title: "Simulate lost acknowledgment",
+    tone: "amber",
+    icon: "clock",
+  },
 ];
 
 function Inspector({
   run,
   orderId,
   pending,
+  canCreateEvent,
   action,
 }: {
   run?: Run;
   orderId?: string;
   pending: boolean;
+  canCreateEvent: boolean;
   action: (kind: ReplayAction) => void;
 }) {
   const [tab, setTab] = useState<Tab>("attempts");
@@ -156,7 +186,7 @@ function Inspector({
           <div className="inspector-actions">
             <button
               type="button"
-              className="compact primary"
+              className="compact"
               disabled={
                 !current ||
                 run.status !== "failed" ||
@@ -165,12 +195,17 @@ function Inspector({
               }
               onClick={() => action("replay-original")}
             >
+              <span className="action-icon" aria-hidden="true">
+                <Icon name="replay" />
+              </span>
               Replay Original
             </button>
             <button
               type="button"
               className="compact"
-              disabled={!current || !terminal(run.status) || pending}
+              disabled={
+                !current || !terminal(run.status) || pending || !canCreateEvent
+              }
               onClick={() => action("replay-new")}
             >
               Replay as New Event
@@ -188,7 +223,7 @@ function Inspector({
                   ? "Safe headers"
                   : view === "payload"
                     ? "Payload"
-                    : "Attempts"}
+                    : "Attempts (" + run.attempts.length + ")"}
               </button>
             ))}
           </div>
@@ -238,7 +273,11 @@ function Inspector({
                         <span className="badge" data-state={attempt.outcome}>
                           {attemptLabel[attempt.outcome]}
                         </span>
-                        <code>{attempt.httpStatus ?? "—"}</code>
+                        <code data-http={attempt.outcome}>
+                          {attempt.httpStatus === null
+                            ? "—"
+                            : "HTTP " + attempt.httpStatus}
+                        </code>
                       </div>
                       <p>{attempt.detail ?? "Waiting for acknowledgment…"}</p>
                       <small>
@@ -258,6 +297,7 @@ function Inspector({
 
 export default function Dashboard() {
   const [live, setLive] = useState<Snapshot>(blank);
+  const [eventSlots, setEventSlots] = useState(fullEventSlotBucket);
   const [paused, setPaused] = useState<Snapshot>();
   const [ready, setReady] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -275,6 +315,14 @@ export default function Dashboard() {
   const [animated, setAnimated] = useState<Set<string>>(() => new Set());
   const seen = useRef<Set<string> | undefined>(undefined);
   const latest = useRef(0);
+
+  function syncEventSlots({ slots, nextRefillInMs }: EventSlotAvailability) {
+    setEventSlots({
+      slots,
+      nextRefillAt:
+        nextRefillInMs === null ? null : performance.now() + nextRefillInMs,
+    });
+  }
 
   async function refresh() {
     const version = ++latest.current;
@@ -294,6 +342,7 @@ export default function Dashboard() {
         if (waiting.length)
           setObservedWaiting((prior) => new Set([...prior, ...waiting]));
         setLive(snapshot);
+        syncEventSlots(snapshot.eventSlots);
         setLoaded(true);
       }
       return true;
@@ -358,6 +407,21 @@ export default function Dashboard() {
     };
   }, []);
 
+  useEffect(() => {
+    const { nextRefillAt } = eventSlots;
+    if (nextRefillAt === null) return;
+    const timer = setTimeout(
+      () => {
+        const now = Math.max(nextRefillAt, performance.now());
+        setEventSlots((current) =>
+          current === eventSlots ? refillEventSlots(current, now) : current,
+        );
+      },
+      Math.max(0, Math.ceil(nextRefillAt - performance.now())),
+    );
+    return () => clearTimeout(timer);
+  }, [eventSlots]);
+
   const display = paused ?? live;
   const liveRuns = runsOf(live);
   const displayed = runsOf(display);
@@ -381,7 +445,7 @@ export default function Dashboard() {
   const highlighted =
     rows.find(({ id }) => id === (hoveredId || focusedId)) ?? selected;
   const scope = live.queue ? String(live.queue.waiting) : "—";
-  const slots = Math.max(0, 8 - live.deliveries.length);
+  const { slots } = eventSlots;
   const packets = liveRuns
     .filter(({ id }) => animated.has(id))
     .map((run) => ({
@@ -421,8 +485,15 @@ export default function Dashboard() {
       const result = (await response.json()) as {
         runId?: string;
         error?: string;
+        eventSlots?: EventSlotAvailability;
         deliveries?: { runId: string }[];
       };
+      if (response.status === 429 && result.eventSlots) {
+        ++latest.current;
+        syncEventSlots(result.eventSlots);
+        await refresh();
+        return;
+      }
       if (!response.ok || !result.runId)
         throw new Error(result.error ?? "Could not start delivery");
       const ids = result.deliveries?.map(({ runId }) => runId) ?? [
@@ -457,39 +528,94 @@ export default function Dashboard() {
       <header className="command-bar">
         <div className="top">
           <div className="wordmark">
-            <span aria-hidden="true">↗</span>
-            <strong>HookRelay</strong>
-            <small>Webhook observability</small>
+            <span aria-hidden="true">
+              <Icon name="activity" />
+            </span>
+            <div>
+              <strong>HookRelay</strong>
+              <small>Webhook observability</small>
+            </div>
           </div>
           <div className="health" role="status">
             <i data-ready={ready} />
             {ready ? "Engine ready" : "Engine waking"}
           </div>
         </div>
+        <ol className="pipeline" aria-label="Webhook pipeline">
+          <li>
+            <span aria-hidden="true">
+              <Icon name="check" />
+            </span>
+            <div>
+              <strong>API Ingest</strong>
+              <small>Store and enqueue</small>
+            </div>
+          </li>
+          <li>
+            <span aria-hidden="true">
+              <Icon name="check" />
+            </span>
+            <div>
+              <strong>BullMQ Worker</strong>
+              <small>Sign and send</small>
+            </div>
+          </li>
+          <li>
+            <span aria-hidden="true">
+              <Icon name="check" />
+            </span>
+            <div>
+              <strong>Receiver</strong>
+              <small>Verify and deduplicate</small>
+            </div>
+          </li>
+          <li data-live={connected}>
+            <span aria-hidden="true">
+              <Icon name="radio" />
+            </span>
+            <div>
+              <strong>SSE Stream</strong>
+              <small>Push live updates</small>
+            </div>
+          </li>
+        </ol>
         <section className="trigger-panel" aria-label="Trigger scenarios">
           <div className="panel-head">
             <div>
               <h1>Trigger scenario</h1>
             </div>
             <div className="capacity">
-              <strong>{slots} of 8 event slots left</strong>
-              <span>Burst needs five. Use a fresh session if needed.</span>
+              <strong>
+                {slots} of {EVENT_SLOT_CAPACITY} event slots left
+              </strong>
+              <span role="status">
+                {slots === 0
+                  ? "Cooling down — slots refilling..."
+                  : slots < BURST_EVENT_SLOTS
+                    ? "Burst needs five slots. One slot refills every 2 seconds."
+                    : "One slot refills every 2 seconds."}
+              </span>
             </div>
           </div>
           <div className="scenario-actions">
-            {scenarioActions.map(({ kind, title, tone }) => (
+            {scenarioActions.map(({ kind, title, tone, icon }) => (
               <button
                 key={kind}
                 type="button"
                 data-tone={tone}
                 disabled={
-                  !loaded || pending || slots < (kind === "burst" ? 5 : 1)
+                  !loaded ||
+                  pending ||
+                  slots < (kind === "burst" ? BURST_EVENT_SLOTS : 1)
                 }
                 aria-describedby={kind === "burst" ? "burst-help" : undefined}
                 onClick={() => {
                   void submit(kind);
                 }}
               >
+                <span className="action-icon" aria-hidden="true">
+                  <Icon name={icon} />
+                </span>
                 {title}
               </button>
             ))}
@@ -515,6 +641,7 @@ export default function Dashboard() {
             : []
         }
         packets={packets}
+        queue={scope}
       />
       <div className="workspace">
         <section className="panel stream" aria-label="Task Runs Stream">
@@ -527,6 +654,9 @@ export default function Dashboard() {
                 Queue: {scope}
               </span>
               <button type="button" className="compact" onClick={togglePause}>
+                <span className="action-icon" aria-hidden="true">
+                  <Icon name={paused ? "play" : "pause"} />
+                </span>
                 {paused ? "Resume stream" : "Pause stream"}
               </button>
             </div>
@@ -538,8 +668,11 @@ export default function Dashboard() {
             <span aria-live="polite" data-testid="buffer">
               {paused ? buffer + " buffered" : ""}
             </span>
+            <span className="run-count">
+              {rows.length} {rows.length === 1 ? "run" : "runs"}
+            </span>
             <label>
-              Filter{" "}
+              <span className="sr-only">Filter runs</span>
               <select
                 value={filter}
                 onChange={(event) => {
@@ -573,7 +706,8 @@ export default function Dashboard() {
                     onFocus={() => focus(run.id)}
                     onBlur={() => focus("")}
                   >
-                    <span>
+                    <span className="run-indicator" aria-hidden="true" />
+                    <span className="run-description">
                       <strong>{scenarioLabel[run.delivery.scenario]}</strong>
                       <small>
                         <code>{runLabel(run)}</code> · {run.attempts.length}{" "}
@@ -613,6 +747,7 @@ export default function Dashboard() {
           run={selected}
           orderId={order?.id}
           pending={pending || Boolean(paused)}
+          canCreateEvent={slots > 0}
           action={(action) => {
             void submit(action);
           }}

@@ -1,119 +1,321 @@
+import type { IconName } from "./console-icon";
 import { terminal } from "./runs";
 import type { Run } from "./runs";
 
 type Point = readonly [number, number];
-const browser = [69, 115] as const;
-const api = [221, 115] as const;
-const pg = [373, 115] as const;
-const redis = [525, 115] as const;
-const worker = [677, 115] as const;
-const sink = [839, 115] as const;
-const sse = [305, 224] as const;
+type NodeCard = {
+  title: string;
+  detail: string;
+  caption?: string;
+  icon: IconName;
+  tone: "mint" | "amber" | "sky" | "cyan" | "rose";
+  bounds: readonly [number, number, number, number];
+};
 
-export const nodes = [
-  { center: browser, title: "Browser", sub: "Run console" },
-  { center: api, title: "Next.js API", sub: "Admission / replay" },
-  { center: pg, title: "PostgreSQL", sub: "Durable state" },
-  { center: redis, title: "Redis", sub: "BullMQ queue" },
-  { center: worker, title: "BullMQ worker", sub: "Sign / send" },
-  { center: sink, title: "Receiver", sub: "Verify / deduplicate" },
-  { center: sse, title: "SSE endpoint", sub: "Session stream" },
+export const diagram = { width: 1120, height: 440, cardRadius: 8 };
+
+export const lanes = [
+  { title: "01 · CLIENT EDGE", x: 20, width: 200 },
+  { title: "02 · RENDER NEXT.JS SERVICE MONOLITH", x: 315, width: 520 },
+  { title: "03 · DATA & BROKER", x: 915, width: 185 },
 ];
 
-// Paths include the in-node portions so adjacent steps share the exact same port.
-const line = (from: Point, to: Point) =>
-  "M" + from.join(" ") + " h55 H" + (to[0] - 55) + " H" + to[0];
-export const paths = {
-  submit: { d: line(browser, api), label: "Submit", at: [145, 132] },
-  persist: { d: line(api, pg), label: "Commit", at: [297, 132] },
-  persistAck: {
-    d: "M373 115 V145 Q373 153 365 153 H229 Q221 153 221 145 V115",
-    label: "Durable ack",
-    at: [292, 147],
+export const nodes = {
+  browser: {
+    title: "Browser Dashboard",
+    detail: "Runs + Inspector",
+    icon: "monitor",
+    tone: "sky",
+    bounds: [42, 166, 156, 108],
   },
-  enqueue: {
-    d: "M221 115 V168 Q221 176 229 176 H517 Q525 176 525 168 V115",
-    label: "Enqueue",
-    at: [293, 170],
+  worker: {
+    title: "BullMQ Worker",
+    detail: "Sign, send & retry",
+    caption: "worker_runtime:embedded",
+    icon: "cog",
+    tone: "amber",
+    bounds: [342, 88, 220, 88],
   },
-  dispatch: { d: line(redis, worker), label: "Dispatch", at: [600, 132] },
-  send: { d: line(worker, sink), label: "HTTPS", at: [758, 132] },
-  receipt: {
-    d: "M839 115 V59 Q839 49 829 49 H383 Q373 49 373 59 V115",
-    label: "Order saved",
-    at: [600, 41],
+  receiver: {
+    title: "Webhook Receiver",
+    detail: "Verify SHA-256 signature",
+    caption: "Deduplicate by event ID",
+    icon: "shieldCheck",
+    tone: "mint",
+    bounds: [594, 88, 220, 88],
   },
-  duplicate: {
-    d: "M839 115 V35 Q839 25 829 25 H383 Q373 25 373 35 V115",
-    label: "Existing order reused",
-    at: [600, 16],
-  },
-  receiptAck: {
-    d: "M373 115 V71 Q373 63 381 63 H831 Q839 63 839 71 V115",
-    label: "",
-    at: [600, 62],
-  },
-  journal: {
-    d: "M677 115 V182 Q677 190 669 190 H381 Q373 190 373 182 V115",
-    label: "Record attempt",
-    at: [447, 185],
-  },
-  record: {
-    d: "M373 115 V195 Q373 203 381 203 H669 Q677 203 677 195 V115",
-    label: "",
-    at: [480, 201],
-  },
-  spawnRun: {
-    d: "M677 115 V182 Q677 190 669 190 H381 Q373 190 373 182 V115",
-    label: "",
-    at: [447, 185],
-  },
-  spawnEnqueue: {
-    d: "M677 115 V226 Q677 234 669 234 H533 Q525 234 525 226 V115",
-    label: "Next run",
-    at: [598, 227],
-  },
-  reject: {
-    d: "M839 115 V163 Q839 173 829 173 H687 Q677 173 677 163 V115",
-    label: "401 rejected",
-    at: [755, 166],
-  },
-  reply: {
-    d: "M839 115 V153 Q839 163 829 163 H687 Q677 163 677 153 V115",
-    label: "HTTP result",
-    at: [754, 155],
-  },
-  timeout: {
-    d: "M677 115 C737 151 722 204 677 115",
-    label: "Timeout",
-    at: [725, 194],
-  },
-  timeoutReturn: {
-    d: "M839 115 V185 Q839 193 831 193 H685 Q677 193 677 185 V115",
-    label: "Sender timeout",
-    at: [782, 185],
-  },
-  retry: {
-    d: "M677 115 V204 Q677 214 667 214 H535 Q525 214 525 204 V115",
-    label: "Retry scheduled",
-    at: [591, 206],
-  },
-  publish: {
-    d: "M677 115 V235 Q677 245 667 245 H535 Q525 245 525 235 V115",
-    label: "Publish",
-    at: [594, 237],
+  api: {
+    title: "Next.js API",
+    detail: "Submit, inspect, replay",
+    caption: "/api/events · /api/health",
+    icon: "next",
+    tone: "sky",
+    bounds: [342, 206, 220, 88],
   },
   sse: {
-    d: "M525 115 V259 Q525 269 515 269 H315 Q305 269 305 259 V224",
-    label: "Redis Pub/Sub",
-    at: [412, 261],
+    title: "SSE Endpoint",
+    detail: "/api/stream (EventSource)",
+    caption: "Session updates",
+    icon: "radio",
+    tone: "cyan",
+    bounds: [342, 318, 220, 84],
   },
-  browserPush: {
-    d: "M305 224 H79 Q69 224 69 214 V115",
-    label: "Live update",
-    at: [177, 215],
+  postgres: {
+    title: "PostgreSQL",
+    detail: "Events, runs & orders",
+    caption: "UNIQUE(order_id)",
+    icon: "database",
+    tone: "sky",
+    bounds: [932, 68, 152, 140],
   },
+  redis: {
+    title: "Redis Store",
+    detail: "BullMQ queue + Pub/Sub",
+    icon: "layers",
+    tone: "rose",
+    bounds: [932, 252, 152, 140],
+  },
+} satisfies Record<string, NodeCard>;
+
+export type Node = keyof typeof nodes;
+type Port = { node: Node; at: Point };
+type EdgeLabel = {
+  text: string;
+  at: Point;
+  step?: number;
+  description?: string;
 };
+type Tone = "mint" | "amber" | "rose" | "cyan";
+
+export type Wire = {
+  kind: "external" | "internal" | "handoff";
+  from: Port;
+  to: Port;
+  d: string;
+  tone?: Tone;
+  label?: EdgeLabel;
+  branch?: true;
+};
+
+function port(
+  node: Node,
+  side: "left" | "right" | "bottom",
+  offset: number,
+): Port {
+  const [x, y, width, height] = nodes[node].bounds;
+  const at: Point =
+    side === "bottom"
+      ? [x + offset, y + height]
+      : [x + (side === "right" ? width : 0), y + offset];
+  return { node, at };
+}
+
+const ports = {
+  browserOut: port("browser", "right", 48),
+  browserIn: port("browser", "bottom", 78),
+  apiIn: port("api", "left", 8),
+  apiPersist: port("api", "right", 8),
+  apiEnqueue: port("api", "right", 70),
+  workerDispatch: port("worker", "right", 60),
+  workerSend: port("worker", "right", 38),
+  receiverIn: port("receiver", "left", 38),
+  receiverCommit: port("receiver", "right", 38),
+  receiverDuplicate: port("receiver", "right", 56),
+  receiverTimeout: port("receiver", "right", 68),
+  receiverReject: port("receiver", "right", 80),
+  pgPersist: port("postgres", "left", 96),
+  pgCommit: port("postgres", "left", 58),
+  pgOut: port("postgres", "bottom", 76),
+  redisDispatch: port("redis", "left", 30),
+  redisEnqueue: port("redis", "left", 66),
+  redisDuplicate: port("redis", "left", 78),
+  redisTimeout: port("redis", "left", 89),
+  redisReject: port("redis", "left", 100),
+  redisSse: port("redis", "left", 116),
+  sseIn: port("sse", "right", 50),
+  sseOut: port("sse", "left", 50),
+};
+
+function line(from: Port, to: Port, via: Point[] = []) {
+  return (
+    "M" + [from.at, ...via, to.at].map((point) => point.join(" ")).join(" L")
+  );
+}
+
+function external(
+  from: Port,
+  to: Port,
+  via: Point[],
+  style: { tone: Tone; label: EdgeLabel } | { tone: Tone; branch: true },
+): Wire {
+  return { kind: "external", from, to, d: line(from, to, via), ...style };
+}
+
+function track(from: Port, to: Port): Wire {
+  return { kind: "internal", from, to, d: line(from, to) };
+}
+
+// These sides are joined by the same rounded top corners as the HTML card.
+function acrossTop(from: Port, to: Port): Wire {
+  const [left, top] = nodes[from.node].bounds;
+  const radius = diagram.cardRadius;
+  const start = from.at[0];
+  const end = to.at[0];
+  const direction = start === left ? 1 : -1;
+  return {
+    ...track(from, to),
+    d:
+      "M" +
+      from.at.join(" ") +
+      " V" +
+      (top + radius) +
+      " Q" +
+      start +
+      " " +
+      top +
+      " " +
+      (start + direction * radius) +
+      " " +
+      top +
+      " H" +
+      (end - direction * radius) +
+      " Q" +
+      end +
+      " " +
+      top +
+      " " +
+      end +
+      " " +
+      (top + radius) +
+      " V" +
+      to.at[1],
+  };
+}
+
+function handoff(from: Port, to: Port, via: Point[] = []): Wire {
+  return { kind: "handoff", from, to, d: line(from, to, via) };
+}
+
+export const paths = {
+  submit: external(ports.browserOut, ports.apiIn, [], {
+    tone: "mint",
+    label: {
+      text: "POST /run",
+      at: [270, 194],
+      step: 1,
+      description: "Submits to POST /api/events in HookRelay.",
+    },
+  }),
+  persist: external(
+    ports.apiPersist,
+    ports.pgPersist,
+    [
+      [905, 214],
+      [905, 164],
+    ],
+    { tone: "mint", label: { text: "Insert run record", at: [788, 196] } },
+  ),
+  enqueue: external(
+    ports.apiEnqueue,
+    ports.redisEnqueue,
+    [
+      [620, 276],
+      [620, 318],
+    ],
+    {
+      tone: "mint",
+      label: { text: "Enqueue BullMQ job", at: [778, 318], step: 3 },
+    },
+  ),
+  dispatch: external(
+    ports.redisDispatch,
+    ports.workerDispatch,
+    [
+      [638, 282],
+      [638, 248],
+      [578, 248],
+      [578, 148],
+    ],
+    {
+      tone: "amber",
+      label: { text: "Dispatch / retry", at: [778, 282], step: 4 },
+    },
+  ),
+  send: external(ports.workerSend, ports.receiverIn, [], {
+    tone: "mint",
+    label: { text: "HMAC", at: [578, 75], step: 5 },
+  }),
+  receipt: external(ports.receiverCommit, ports.pgCommit, [], {
+    tone: "mint",
+    label: { text: "Dedup & commit", at: [873, 109], step: 6 },
+  }),
+  sse: external(ports.redisSse, ports.sseIn, [], {
+    tone: "cyan",
+    label: { text: "Pub/Sub → SSE", at: [778, 368], step: 7 },
+  }),
+  browserPush: external(
+    ports.sseOut,
+    ports.browserIn,
+    [
+      [313, 368],
+      [313, 386],
+      [120, 386],
+    ],
+    { tone: "mint", label: { text: "SSE Telemetry", at: [218, 386], step: 8 } },
+  ),
+
+  duplicate: external(
+    ports.receiverDuplicate,
+    ports.redisDuplicate,
+    [
+      [845, 144],
+      [845, 330],
+    ],
+    { tone: "mint", branch: true },
+  ),
+  retry: external(
+    ports.receiverTimeout,
+    ports.redisTimeout,
+    [
+      [865, 156],
+      [865, 341],
+    ],
+    { tone: "amber", branch: true },
+  ),
+  reject: external(
+    ports.receiverReject,
+    ports.redisReject,
+    [
+      [885, 168],
+      [885, 352],
+    ],
+    { tone: "rose", branch: true },
+  ),
+
+  apiAdmit: acrossTop(ports.apiIn, ports.apiPersist),
+  apiQueue: track(ports.apiPersist, ports.apiEnqueue),
+  redisDispatch: track(ports.redisEnqueue, ports.redisDispatch),
+  redisRetry: track(ports.redisTimeout, ports.redisDispatch),
+  redisQueueSse: track(ports.redisEnqueue, ports.redisSse),
+  redisDuplicateSse: track(ports.redisDuplicate, ports.redisSse),
+  redisRetrySse: track(ports.redisTimeout, ports.redisSse),
+  redisRejectSse: track(ports.redisReject, ports.redisSse),
+  workerSign: track(ports.workerDispatch, ports.workerSend),
+  receiverCommit: acrossTop(ports.receiverIn, ports.receiverCommit),
+  receiverDuplicate: acrossTop(ports.receiverIn, ports.receiverDuplicate),
+  receiverTimeout: acrossTop(ports.receiverIn, ports.receiverTimeout),
+  receiverReject: acrossTop(ports.receiverIn, ports.receiverReject),
+  ssePublish: acrossTop(ports.sseIn, ports.sseOut),
+
+  persistAck: handoff(ports.pgPersist, ports.apiPersist, [
+    [905, 164],
+    [905, 214],
+  ]),
+  receiptReturn: handoff(ports.pgCommit, ports.receiverCommit),
+  receiptTimeout: track(ports.receiverCommit, ports.receiverTimeout),
+  receiptNotify: handoff(ports.pgCommit, ports.redisSse),
+  attemptNotify: handoff(ports.receiverIn, ports.redisSse),
+} satisfies Record<string, Wire>;
 
 export type Edge = keyof typeof paths;
 
@@ -124,32 +326,47 @@ export function trace(
 ): Edge[] {
   const automatic = run.delivery.scenario === "duplicate" && run.number === 2;
   const edges: Edge[] = automatic
-    ? ["spawnRun", "record"]
-    : ["submit", "persist", "persistAck"];
-  if (waiting || run.attempts.length)
-    edges.push(automatic ? "spawnEnqueue" : "enqueue");
+    ? []
+    : ["submit", "apiAdmit", "persist", "persistAck", "apiQueue"];
+  const queued = waiting || run.attempts.length > 0;
+  if (queued) edges.push("enqueue");
+  let notify: Edge = "redisQueueSse";
   for (const [index, attempt] of run.attempts.entries()) {
-    if (index) edges.push("retry");
-    edges.push("dispatch");
-    if (attempt.receipt || attempt.httpStatus !== null) {
-      edges.push("send");
-      if (attempt.receipt) {
-        edges.push(
-          attempt.receipt === "created" ? "receipt" : "duplicate",
-          "receiptAck",
-        );
-        if (attempt.outcome !== "sending")
-          edges.push(attempt.outcome === "timeout" ? "timeoutReturn" : "reply");
-      } else {
-        edges.push(attempt.httpStatus === 401 ? "reject" : "reply");
-      }
+    edges.push(
+      index ? "redisRetry" : "redisDispatch",
+      "dispatch",
+      "workerSign",
+      "send",
+    );
+    if (attempt.receipt === "created") {
+      edges.push("receiverCommit", "receipt");
+      notify = "receiptNotify";
     }
-    if (attempt.outcome === "timeout" && !attempt.receipt)
-      edges.push("timeout");
-    if (attempt.outcome !== "sending") edges.push("journal", "record");
+    if (attempt.outcome === "sending") continue;
+    if (
+      attempt.outcome === "timeout" ||
+      index + 1 < run.attempts.length ||
+      run.status === "retrying"
+    ) {
+      edges.push(
+        ...(attempt.receipt === "created"
+          ? (["receiptReturn", "receiptTimeout"] as const)
+          : (["receiverTimeout"] as const)),
+        "retry",
+      );
+      notify = "redisRetrySse";
+    } else if (attempt.receipt === "duplicate") {
+      edges.push("receiverDuplicate", "duplicate");
+      notify = "redisDuplicateSse";
+    } else if (attempt.httpStatus === 401) {
+      edges.push("receiverReject", "reject");
+      notify = "redisRejectSse";
+    } else if (attempt.receipt !== "created") {
+      notify = "attemptNotify";
+    }
   }
-  if (run.status === "retrying") edges.push("retry");
-  if (terminal(run.status) && observedUpdate && run.attempts.length)
-    edges.push("publish", "sse", "browserPush");
+  if (terminal(run.status) && observedUpdate && run.attempts.length) {
+    edges.push(notify, "sse", "ssePublish", "browserPush");
+  }
   return edges;
 }

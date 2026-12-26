@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { cookies } from "next/headers";
 import { z } from "zod";
+import type { Limit } from "./store";
 const cookieName = "hookrelay-demo";
 export async function session(create = true) {
   const jar = await cookies();
@@ -21,3 +22,12 @@ export const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "cache-control": "no-store" } });
 export const failure = (error: string, status: number) =>
   json({ error }, status);
+
+export function rateLimited(limit: Limit) {
+  const response = json(
+    { error: limit.message, eventSlots: limit.eventSlots },
+    429,
+  );
+  response.headers.set("retry-after", String(limit.retryAfterSeconds));
+  return response;
+}

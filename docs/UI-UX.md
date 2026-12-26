@@ -14,7 +14,7 @@
 
 In a fresh session, **Simulate lost acknowledgment** records one receiver order even though the sender times out after five seconds. **Replay Original** opens a second run for the same event. The inspector shows each run’s distinct attempt and the same receiver order. **Replay as New Event** creates a fresh event and order.
 
-The other controls exercise a healthy send, a confirmed duplicate, a timeout and automatic retry, a rejected signature, and a five-event burst. The queue indicator counts this visitor’s waiting BullMQ jobs. Pausing freezes the run list while the new-run count and live queue continue updating. Use a fresh session for Burst if fewer than five event slots remain.
+The other controls exercise a healthy send, a confirmed duplicate, a timeout and automatic retry, a rejected signature, and a five-event burst. The queue indicator counts this visitor’s waiting BullMQ jobs. Pausing freezes the run list while the new-run count and live queue continue updating. The dashboard shows up to 30 event slots and restores one every two seconds. At zero slots, it shows a cooldown and automatically re-enables event creation when a slot refills. Burst re-enables at five slots.
 
 Keep the existing client boundaries: submit through `POST /api/events` with an idempotency key, load `GET /api/deliveries`, show actual readiness from `GET /api/health`, and refresh the scoped snapshot on `GET /api/stream` invalidations and reconnect. Replay through `POST /api/deliveries/:id/replay` for a failed delivery. Use the actual attempt history, timeout with no HTTP status, and receiver order count.
 

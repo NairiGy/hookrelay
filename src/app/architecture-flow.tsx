@@ -1,14 +1,29 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { nodes, paths } from "./flow-paths";
-import type { Edge } from "./flow-paths";
+import { diagram, lanes, nodes, paths } from "./flow-paths";
+import type { Edge, Wire } from "./flow-paths";
+import { Icon } from "./console-icon";
 import { runLabel, terminal } from "./runs";
 import type { Run } from "./runs";
 
 interface Packet {
   run: Run;
   route: Edge[];
+}
+const wires = Object.entries(paths) as [Edge, Wire][];
+function diagramBox([x, y, width, height]: readonly [
+  number,
+  number,
+  number,
+  number,
+]) {
+  return {
+    left: (x / diagram.width) * 100 + "%",
+    top: (y / diagram.height) * 100 + "%",
+    width: (width / diagram.width) * 100 + "%",
+    height: (height / diagram.height) * 100 + "%",
+  };
 }
 const motionQuery = "(prefers-reduced-motion: reduce)";
 const matchesMotion = () => window.matchMedia(motionQuery).matches;
@@ -22,9 +37,11 @@ function watchMotion(listener: () => void) {
 export default function ArchitectureFlow({
   selected,
   packets,
+  queue,
 }: {
   selected: Edge[];
   packets: Packet[];
+  queue: string;
 }) {
   const [shown, show] = useState(true);
   const reduce = useSyncExternalStore(watchMotion, matchesMotion, serverMotion);
@@ -80,7 +97,8 @@ export default function ArchitectureFlow({
               "data-progress",
               String(Math.round(state.distance)),
             );
-            node.style.visibility = "visible";
+            node.style.visibility =
+              path.dataset.handoff === "true" ? "hidden" : "visible";
             break;
           }
           distance -= length;
@@ -107,8 +125,15 @@ export default function ArchitectureFlow({
     >
       <div className="panel-head">
         <div>
-          <p className="kicker">System topology</p>
-          <h2>Live Architecture Flow</h2>
+          <h2>
+            <span className="flow-icon" aria-hidden="true">
+              <Icon name="flow" />
+            </span>
+            Live Architecture Flow
+          </h2>
+          <span className="flow-stack" aria-hidden="true">
+            // Next.js + BullMQ + PostgreSQL + Redis + SSE
+          </span>
         </div>
         <button
           type="button"
@@ -118,6 +143,9 @@ export default function ArchitectureFlow({
           onClick={() => show(!shown)}
         >
           {shown ? "Hide flow" : "Show flow"}
+          <span className="flow-chevron">
+            <Icon name="chevron" />
+          </span>
         </button>
       </div>
       {shown && (
@@ -132,86 +160,162 @@ export default function ArchitectureFlow({
             aria-label="Architecture diagram"
             tabIndex={0}
           >
-            <svg
-              viewBox="0 0 912 282"
-              role="img"
-              aria-label="Browser, Next.js API, PostgreSQL, Redis, BullMQ worker, receiver and SSE connections"
-            >
-              <defs>
-                <pattern
-                  id="grid"
-                  width="12"
-                  height="12"
-                  patternUnits="userSpaceOnUse"
-                >
-                  <circle cx="2" cy="2" r=".7" />
-                </pattern>
-              </defs>
-              <rect width="912" height="282" fill="url(#grid)" />
-              {nodes.map(({ center: [x, y], title }) => (
-                <rect
+            <div className="diagram-stage">
+              {lanes.map(({ title, x, width }) => (
+                <div
+                  className="flow-lane"
                   key={title}
-                  className="flow-node"
-                  x={x - 61}
-                  y={y - 26}
-                  width="122"
-                  height="49"
-                  rx="8"
-                />
+                  style={diagramBox([x, 20, width, 400])}
+                >
+                  {title}
+                </div>
               ))}
-              {(Object.keys(paths) as Edge[]).map((edge) => {
-                const { d, label, at } = paths[edge];
-                return (
-                  <g key={edge} className="edge-group">
+              {Object.entries(nodes).map(([id, node]) => (
+                <div
+                  className="flow-node"
+                  data-node={id}
+                  data-tone={node.tone}
+                  key={id}
+                  style={diagramBox(node.bounds)}
+                >
+                  <div className="flow-node-heading">
+                    <span className="flow-node-icon">
+                      <Icon name={node.icon} />
+                    </span>
+                    <strong>{node.title}</strong>
+                  </div>
+                  <span className="node-detail">{node.detail}</span>
+                  {"caption" in node && (
+                    <small
+                      className="node-caption"
+                      title={
+                        id === "postgres"
+                          ? "Orders have unique IDs. Receiver deduplication uses the unique event ID."
+                          : undefined
+                      }
+                    >
+                      {node.caption}
+                    </small>
+                  )}
+                  {id === "redis" && (
+                    <span className="node-queue">Queue: {queue}</span>
+                  )}
+                </div>
+              ))}
+              <svg
+                className="diagram-wires"
+                viewBox="0 0 1120 440"
+                preserveAspectRatio="none"
+                role="img"
+                aria-label="Webhook delivery routes between the dashboard, application, database, and queue"
+              >
+                <defs>
+                  {["mint", "amber", "cyan", "rose"].map((tone) => (
+                    <marker
+                      key={tone}
+                      id={"architecture-arrow-" + tone}
+                      viewBox="0 0 8 8"
+                      refX="8"
+                      refY="4"
+                      markerWidth="8"
+                      markerHeight="8"
+                      markerUnits="userSpaceOnUse"
+                      orient="auto"
+                    >
+                      <polygon data-tone={tone} points="0,0 8,4 0,8" />
+                    </marker>
+                  ))}
+                </defs>
+                {wires.map(([edge, { d, from, to, kind, tone, branch }]) => {
+                  const active = selectedSet.has(edge);
+                  const visible = kind === "external" && (!branch || active);
+                  return (
                     <path
+                      key={edge}
                       id={"architecture-edge-" + edge}
+                      className="flow-wire"
                       d={d}
                       data-edge={edge}
-                      data-highlighted={selectedSet.has(edge)}
+                      data-kind={kind}
+                      data-handoff={
+                        edge === "receiptNotify" || edge === "attemptNotify"
+                      }
+                      data-from={from.node}
+                      data-to={to.node}
+                      data-tone={tone}
+                      data-branch={branch}
+                      data-highlighted={active}
+                      markerEnd={
+                        visible
+                          ? "url(#architecture-arrow-" + tone + ")"
+                          : undefined
+                      }
                       ref={(path) => {
                         if (path) edges.current.set(edge, path);
                         else edges.current.delete(edge);
                       }}
                     />
-                    <text x={at[0]} y={at[1]}>
-                      {label}
-                    </text>
+                  );
+                })}
+                {wires.map(([edge, { label, tone }]) => {
+                  if (!label) return null;
+                  const width =
+                    label.text.length * 5.9 + (label.step ? 34 : 18);
+                  return (
+                    <g
+                      className="wire-pill"
+                      key={edge}
+                      data-tone={tone}
+                      data-active={selectedSet.has(edge)}
+                      transform={"translate(" + label.at.join(" ") + ")"}
+                    >
+                      {label.description && <title>{label.description}</title>}
+                      <rect
+                        x={-width / 2}
+                        y="-10"
+                        width={width}
+                        height="20"
+                        rx="4"
+                      />
+                      {label.step && (
+                        <g
+                          className="wire-step"
+                          transform={"translate(" + (12 - width / 2) + ")"}
+                        >
+                          <circle r="6.5" />
+                          <text y="3">{label.step}</text>
+                        </g>
+                      )}
+                      <text x={label.step ? 8 : 0} y="3">
+                        {label.text}
+                      </text>
+                    </g>
+                  );
+                })}
+                {moving.map(({ run }) => (
+                  <g
+                    key={run.id}
+                    className="packet"
+                    data-testid="packet"
+                    data-run-id={run.id}
+                    style={{ visibility: "hidden" }}
+                    ref={(node) => {
+                      if (node) particles.current.set(run.id, node);
+                      else particles.current.delete(run.id);
+                    }}
+                  >
+                    {moving.length > 1 || run.delivery.scenario === "burst" ? (
+                      <circle r="5" data-kind="orb" />
+                    ) : (
+                      <>
+                        <rect x="-32" y="-10" width="64" height="20" rx="7" />
+                        <text y="3">{runLabel(run)}</text>
+                      </>
+                    )}
                   </g>
-                );
-              })}
-              {nodes.map(({ center: [x, y], title, sub }) => (
-                <g className="node-label" key={title}>
-                  <text x={x} y={y - 9}>
-                    {title}
-                  </text>
-                  <text x={x} y={y + 12}>
-                    {sub}
-                  </text>
-                </g>
-              ))}
-              {moving.map(({ run }) => (
-                <g
-                  key={run.id}
-                  className="packet"
-                  data-testid="packet"
-                  data-run-id={run.id}
-                  style={{ visibility: "hidden" }}
-                  ref={(node) => {
-                    if (node) particles.current.set(run.id, node);
-                    else particles.current.delete(run.id);
-                  }}
-                >
-                  {moving.length > 1 || run.delivery.scenario === "burst" ? (
-                    <circle r="5" data-kind="orb" />
-                  ) : (
-                    <>
-                      <rect x="-32" y="-10" width="64" height="20" rx="7" />
-                      <text y="3">{runLabel(run)}</text>
-                    </>
-                  )}
-                </g>
-              ))}
-            </svg>
+                ))}
+              </svg>
+            </div>
           </div>
         </>
       )}

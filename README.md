@@ -61,7 +61,7 @@ Open [localhost:3100](http://127.0.0.1:3100). Choose **Simulate lost acknowledgm
 
 The HTTP API commits the event and delivery together before attempting to enqueue. A reconciliation pass runs every eight seconds while the service is awake and queues eligible work from PostgreSQL. Jobs are identified by delivery ID and run. A conditional update claims replay and creates a new run. The signed receiver uniquely records the event ID in the order transaction and returns the existing order on duplicate delivery.
 
-The worker makes up to five sends per ordinary run. It handles network errors, timeouts, HTTP 429 and server errors with exponential jitter. A valid 429 Retry-After takes precedence up to 30 seconds. Redirects and other statuses are terminal. The first lost-ack demo run uses one attempt to make manual replay visible. Each visitor can create eight events, send up to 30 times, and replay a delivery at most four times. Each feed and replay is scoped to its visitor session.
+The worker makes up to five sends per ordinary run. It handles network errors, timeouts, HTTP 429 and server errors with exponential jitter. A valid 429 Retry-After takes precedence up to 30 seconds. Redirects and other statuses are terminal. The first lost-ack demo run uses one attempt to make manual replay visible. Each visitor starts with 30 event slots and regains one slot every two seconds up to capacity. Burst uses five slots together. Replay Original uses the existing event and can run at most four times per delivery. Each feed and replay is scoped to its visitor session.
 
 ## Checks
 
