@@ -13,7 +13,7 @@ Read [SPEC.md](SPEC.md) before changing code. Use its acceptance cases as the so
 | Tests                              | `test/policy.test.ts` (unit), `test/relay.integration.test.ts` (Postgres/Redis), `test/relay.e2e.spec.ts` (browser). |
 | Local verification and CI          | `scripts/verify.mjs`, `compose.yml`, `playwright.config.ts`, `.github/workflows/check.yml`.                          |
 
-Use Node 22.22.0 and `npm ci`. Run `npm run verify` for formatting, typed lint, type checking and unit tests. Run `npm run verify:integration` for an isolated database and queue, migration, integration tests, production build and browser replay. The [README](README.md#checks) explains browser setup. CI runs both commands.
+Use Node 22.22.0 and `npm ci`. Run `npm run verify` for formatting, typed lint, type checking and unit tests. Run `npm run verify:integration` for an isolated database and queue, migration, integration tests, production build and browser replay. The [UI/UX handoff](docs/UI-UX.md#local-preview-and-browser-verification) explains browser setup. CI runs both commands.
 
 Name new real-service test files `*.integration.test.ts` so they run with the disposable stack.
 

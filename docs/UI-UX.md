@@ -8,7 +8,20 @@
 - [Architecture flow](../src/app/architecture-flow.tsx) renders the SVG and animates packets. [Flow paths](../src/app/flow-paths.ts) maps scoped run and attempt evidence to connected edges.
 - [App shell](../src/app/layout.tsx) sets the page metadata. [Global styles](../src/app/globals.css) contain the dashboard layout and responsive styles.
 - [Browser tests](../test/relay.e2e.spec.ts) exercise replay, reconnect and authentication. [Specification](../SPEC.md) defines the product and API contract.
-- [Local setup](../README.md#run-locally) starts the dashboard with `npm run dev`. Run `npm run verify` for the fast check and `npm run verify:integration` for the build-backed browser flow. See [browser setup](../README.md#checks) for Chromium and installed-browser options.
+- [Local preview and browser verification](#local-preview-and-browser-verification) provides the commands for checking dashboard changes.
+
+## Local preview and browser verification
+
+Use Node 22.22.0 and Docker Compose. Copy `.env.example` to `.env` for a fresh setup, then run the following commands.
+
+```sh
+npm ci
+docker compose -p hookrelay up -d --wait
+npm run db:migrate
+npm run dev
+```
+
+Run `npm run verify` for formatting, lint, type checks, and unit tests. Install Chromium with `npx playwright install chromium`, then run `npm run verify:integration` for the disposable database, queue, and browser suite. To use an installed browser, set `PLAYWRIGHT_CHANNEL=chrome` or `msedge`. In PowerShell, use `$env:PLAYWRIGHT_CHANNEL = "msedge"` before the integration command.
 
 ## Preserve the behavior
 
