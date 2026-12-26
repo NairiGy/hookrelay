@@ -1,54 +1,31 @@
-# HookRelay
+# HookRelay | Webhook Delivery Engine
 
-[Open the live demo](https://hookrelay-replay-at7j.onrender.com/)
+[**Open the live demo**](https://hookrelay-replay-at7j.onrender.com/)
 
-HookRelay is a webhook delivery demo for inspecting signed requests, retries, and replays. It demonstrates how a receiver can save an order even when the sender times out.
+HookRelay delivers webhooks, processes background jobs, and lets you inspect retries and replays in a live dashboard. The API, worker, and dashboard run in a single Next.js service.
 
-## Try the demo
+## System Architecture
 
-1. Select **Lost Ack** and wait for the delivery to fail after five seconds.
-2. Select the failed run in **Delivery Runs**, then choose **Replay Original**.
-3. Select the replayed run. The Inspector shows a successful acknowledgment and the same order ID. The two runs contain two attempts and one saved order.
+![HookRelay architecture diagram showing a timeout, retry, and reuse of the saved order](docs/architecture.png)
 
-**Burst (5×)** schedules three Happy Path events, one Duplicate Event, and one Timeout + Retry. Select a delivery to see its route and outcome in the live architecture diagram.
+### Key Engineering Decisions
 
-## Architecture
+- **Durable ingestion.** `POST /api/events` saves the event and delivery in PostgreSQL before enqueueing in BullMQ. A reconciliation pass recovers persisted deliveries if enqueueing fails.
+- **Database-enforced idempotency.** The receiver uses `UNIQUE(event_id)` to save one order per event and returns the existing order on repeat delivery.
+- **HMAC-SHA256 verification.** The worker signs outbound requests with `X-Webhook-Signature`. The receiver returns `401` for invalid signatures before writing an order.
+- **Live updates.** Redis Pub/Sub carries status updates to the SSE endpoint, which signals the browser to fetch a fresh delivery snapshot. The diagram animates the recorded stages.
 
-```mermaid
-flowchart LR
-    Browser["Browser dashboard"]
+## Interactive Demo Scenarios
 
-    subgraph RenderApp["Render · one Next.js service"]
-        API["API routes<br/>Submit, inspect, replay, health"]
-        Worker["Embedded BullMQ worker<br/>Sign, send, retry"]
-        Sink["Built-in webhook receiver<br/>Verify and deduplicate"]
-        SSE["SSE endpoint<br/>Signal delivery changes"]
-    end
+Try a few scenarios, then select a run to see its path and delivery details.
 
-    PG[("PostgreSQL<br/>Events, deliveries, attempts, orders")]
-    Redis[("Redis-compatible store<br/>BullMQ jobs and Pub/Sub")]
+- **Happy Path** sends a signed webhook and saves one order.
+- **Duplicate Event** delivers the same event twice and reuses the saved order.
+- **Timeout + Retry** lets the first attempt time out and schedules an automatic retry with backoff.
+- **Invalid HMAC** returns `401` from the receiver so the worker can record the rejection.
+- **Lost Ack** saves the order but delays the acknowledgment past the timeout so you can try **Replay Original**.
+- **Burst (5×)** schedules three Happy Path events, one Duplicate Event, and one Timeout + Retry.
 
-    Browser -->|"Submit, replay, fetch snapshot"| API
-    API -->|"Save delivery before enqueueing"| PG
-    API -->|"Enqueue a delivery run"| Redis
-    API -->|"Read session queue depth"| Redis
-    Redis -->|"Dispatch job"| Worker
-    Worker <-->|"Recover pending deliveries and record attempts"| PG
-    Worker -->|"Signed HTTP request"| Sink
-    Sink <-->|"Write or reuse the order by event ID"| PG
-    Sink -->|"Publish receiver updates"| Redis
-    Worker -->|"Publish status changes"| Redis
-    Redis -->|"Notify"| SSE
-    SSE -->|"Signal the browser to fetch a fresh snapshot"| Browser
-```
+## Tech Stack
 
-## How it works
-
-- PostgreSQL stores the event and delivery before BullMQ enqueueing. A reconciliation pass recovers deliveries that were committed before an enqueue failed.
-- The worker signs requests with HMAC-SHA256 and retries transient failures. The receiver verifies the signature and uses `UNIQUE(event_id)` to save one order per event.
-- **Replay Original** keeps the event ID and starts a new delivery run. **Replay as New Event** creates a fresh event and order.
-- Each demo session has 30 event slots. One slot refills every two seconds, and Burst reserves five together.
-
-Built with TypeScript, Next.js, React, Tailwind CSS, PostgreSQL, Drizzle, BullMQ, Redis Pub/Sub, and Server-Sent Events. Hosted on Render.
-
-[Project specification](SPEC.md)
+Next.js (App Router) · TypeScript · Tailwind CSS · BullMQ · PostgreSQL · Redis · Server-Sent Events
