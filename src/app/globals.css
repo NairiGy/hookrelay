@@ -479,11 +479,11 @@ button.compact {
 }
 .node-detail {
   color: var(--muted);
-  font-size: calc(11 * var(--diagram-unit));
+  font-size: calc(12 * var(--diagram-unit));
 }
 .node-caption {
   color: #a7b6cd;
-  font-size: calc(10.5 * var(--diagram-unit));
+  font-size: calc(11.5 * var(--diagram-unit));
 }
 .node-queue {
   padding: calc(2 * var(--diagram-unit)) calc(6 * var(--diagram-unit));
@@ -581,13 +581,13 @@ button.compact {
 .wire-pill[data-active="true"] > rect {
   stroke: color-mix(in srgb, var(--signal) 60%, var(--deep));
 }
-.wire-pill text,
-.packet text {
+.wire-pill text {
   font-family: var(--mono);
   text-anchor: middle;
-}
-.wire-pill text {
   fill: var(--muted);
+  font-size: 12px;
+}
+.wire-pill[data-route="submit"] > text {
   font-size: 11px;
 }
 .wire-pill[data-active="true"] text {
@@ -603,7 +603,7 @@ button.compact {
 }
 .wire-pill .wire-step text {
   fill: var(--deep);
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 750;
 }
 .packet {
@@ -623,16 +623,6 @@ button.compact {
 .packet circle {
   fill: var(--packet-color);
   filter: drop-shadow(0 0 4px var(--packet-color));
-}
-.packet rect {
-  fill: #0f2422;
-  stroke: var(--packet-color);
-  stroke-width: 1px;
-}
-.packet text {
-  fill: var(--text);
-  font-size: 8.7px;
-  font-weight: 750;
 }
 .workspace {
   display: grid;

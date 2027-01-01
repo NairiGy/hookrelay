@@ -5,7 +5,7 @@ import { burstSteps } from "../burst";
 import { diagram, lanes, nodes, paths } from "./flow-paths";
 import type { Edge, Node, Wire } from "./flow-paths";
 import { Icon } from "./console-icon";
-import { outcome, runLabel, terminal } from "./runs";
+import { outcome, terminal } from "./runs";
 import type { Run } from "./runs";
 
 interface Packet {
@@ -138,7 +138,8 @@ export default function ArchitectureFlow({
       burstSizes.set(run.time, position + 1);
       return { ...packet, delay: position * burstPacketGapMs };
     });
-    let last = performance.now();
+    // Use the animation clock throughout. A frame can predate the effect that scheduled it.
+    let last: number | undefined;
     let frame = 0;
     function lengthOf(path: SVGPathElement) {
       const length = lengths.current.get(path) ?? path.getTotalLength();
@@ -146,7 +147,7 @@ export default function ArchitectureFlow({
       return length;
     }
     function tick(now: number) {
-      const advance = Math.min(now - last, 45) * 0.3;
+      const advance = Math.min(now - (last ?? now), 45) * 0.3;
       last = now;
       const newlyFinished: string[] = [];
       for (const { run, route, delay } of launches) {
@@ -408,10 +409,12 @@ export default function ArchitectureFlow({
                 {wires.map(([edge, { label, tone }]) => {
                   if (!label) return null;
                   const width =
-                    label.text.length * 6.7 + (label.step ? 34 : 18);
+                    label.text.length * (edge === "submit" ? 6.65 : 7.25) +
+                    (label.step ? 34 : 18);
                   return (
                     <g
                       className="wire-pill"
+                      data-route={edge}
                       key={edge}
                       data-tone={tone}
                       data-active={selectedSet.has(edge)}
@@ -454,16 +457,7 @@ export default function ArchitectureFlow({
                       else particles.current.delete(run.id);
                     }}
                   >
-                    {moving.length > 1 ||
-                    run.delivery.burstIndex != null ||
-                    run.delivery.scenario === "burst" ? (
-                      <circle r="5" data-kind="orb" />
-                    ) : (
-                      <>
-                        <rect x="-32" y="-10" width="64" height="20" rx="7" />
-                        <text y="3">{runLabel(run)}</text>
-                      </>
-                    )}
+                    <circle r="4.5" data-kind="orb" />
                   </g>
                 ))}
               </svg>

@@ -71,6 +71,49 @@ function canReplay(run: Run) {
   );
 }
 
+type Selection =
+  { runId: string; followDelivery?: string } | { batch: string[] };
+
+function BurstSummary({
+  eventIds,
+  snapshot,
+}: {
+  eventIds: string[];
+  snapshot: Snapshot;
+}) {
+  const deliveries = snapshot.deliveries.filter((d) =>
+    eventIds.includes(d.eventId),
+  );
+  if (deliveries.length !== eventIds.length)
+    return (
+      <span data-testid="batch">
+        Burst summary requires all five events in the recent delivery feed.
+      </span>
+    );
+  const completed = deliveries.filter((d) => terminal(d.status)).length;
+  const failed = deliveries.filter((d) => d.status === "failed").length;
+  const attempts = deliveries.flatMap((d) => d.attempts);
+  const orders = snapshot.orders.filter((order) =>
+    eventIds.includes(order.eventId),
+  ).length;
+  const duplicates = attempts.filter((a) => a.receipt === "duplicate").length;
+  const done = completed === eventIds.length;
+  return (
+    <div data-testid="batch">
+      <strong data-tone={failed ? "failed" : done ? "delivered" : undefined}>
+        {done ? "Burst completed" : "Burst in progress"} · {completed} of{" "}
+        {eventIds.length} events finished
+        {failed > 0 && " · " + failed + " failed"}
+      </strong>
+      <span>
+        {attempts.length} {attempts.length === 1 ? "attempt" : "attempts"} ·{" "}
+        {orders} {orders === 1 ? "order" : "orders"} · {duplicates}{" "}
+        {duplicates === 1 ? "duplicate" : "duplicates"} prevented
+      </span>
+    </div>
+  );
+}
+
 function latestReceipt(run?: Run) {
   return run?.attempts.filter((attempt) => attempt.receipt).at(-1)?.receipt;
 }
@@ -379,10 +422,7 @@ export default function Dashboard() {
   const [ready, setReady] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [connected, setConnected] = useState(false);
-  const [selection, select] = useState<{
-    runId: string;
-    followDelivery?: string;
-  }>({ runId: "" });
+  const [selection, select] = useState<Selection>({ runId: "" });
   const [filter, setFilter] = useState<Filter>("all");
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
@@ -472,6 +512,10 @@ export default function Dashboard() {
         });
       });
     }
+    function refreshOnReturn() {
+      if (document.visibilityState === "visible") void refresh();
+    }
+    document.addEventListener("visibilitychange", refreshOnReturn);
     void health();
     connect();
     const timer = setInterval(() => {
@@ -479,6 +523,7 @@ export default function Dashboard() {
       if (source?.readyState !== EventSource.OPEN) connect();
     }, 3500);
     return () => {
+      document.removeEventListener("visibilitychange", refreshOnReturn);
       disposed = true;
       source?.close();
       clearInterval(timer);
@@ -510,11 +555,15 @@ export default function Dashboard() {
           ? status === "delivered"
           : status === "failed"),
   );
-  const selected = liveRuns.find(({ id, delivery, number }) =>
-    selection.followDelivery
-      ? delivery.id === selection.followDelivery && number === delivery.run
-      : id === selection.runId,
-  );
+  const selected =
+    "batch" in selection
+      ? undefined
+      : liveRuns.find(({ id, delivery, number }) =>
+          selection.followDelivery
+            ? delivery.id === selection.followDelivery &&
+              number === delivery.run
+            : id === selection.runId,
+        );
   const order = live.orders.find(
     ({ eventId }) => eventId === selected?.delivery.eventId,
   );
@@ -564,7 +613,7 @@ export default function Dashboard() {
         deliveryId?: string;
         error?: string;
         eventSlots?: EventSlotAvailability;
-        deliveries?: { runId: string }[];
+        deliveries?: { runId: string; eventId: string }[];
       };
       if (response.status === 429 && result.eventSlots) {
         ++latest.current;
@@ -577,8 +626,12 @@ export default function Dashboard() {
       const ids = result.deliveries?.map(({ runId }) => runId) ?? [
         result.runId,
       ];
-      setAnimated((prior) => new Set([...prior, ...ids]));
-      if (action !== "burst")
+      setAnimated((prior) =>
+        action === "burst" ? new Set(ids) : new Set([...prior, ...ids]),
+      );
+      if (action === "burst" && result.deliveries)
+        select({ batch: result.deliveries.map((d) => d.eventId) });
+      else
         select({
           runId: result.runId,
           followDelivery:
@@ -687,7 +740,9 @@ export default function Dashboard() {
       </header>
       <section className="overview" aria-label="Delivery overview">
         <div className="result" role="status">
-          {focused ? (
+          {"batch" in selection ? (
+            <BurstSummary eventIds={selection.batch} snapshot={live} />
+          ) : focused ? (
             <>
               <span>
                 {selected ? "Selected" : "Latest"} · {runLabel(focused)}

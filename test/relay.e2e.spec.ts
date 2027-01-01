@@ -133,3 +133,72 @@ test("a fresh SSE connection loads a completed delivery and rejects invalid auth
   });
   expect(mismatch.status()).toBe(401);
 });
+
+test("burst shows its own progress and results until a run is selected", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Duplicate Delivery" }).click();
+  await expect(
+    page.getByText("Duplicate prevented", { exact: true }),
+  ).toBeVisible();
+  const previous = page
+    .getByTestId("run-row")
+    .filter({ hasText: "Deduplicated" });
+  await expect(previous).toHaveAttribute("aria-pressed", "true");
+
+  await page.getByRole("button", { name: "Burst (5×)" }).click();
+  const batch = page.getByTestId("batch");
+  await expect(batch).toContainText("Burst in progress");
+  await expect(
+    page.locator('[data-testid="run-row"][aria-pressed="true"]'),
+  ).toHaveCount(0);
+  await expect(
+    page.getByText("Duplicate prevented", { exact: true }),
+  ).toBeHidden();
+  await expect(batch).toContainText("Burst completed", { timeout: 20000 });
+  await expect(batch).toContainText("5 of 5 events");
+  await expect(batch).toContainText("7 attempts");
+  await expect(batch).toContainText("5 orders");
+  await expect(batch).toContainText("2 duplicates prevented");
+  await expect(page.getByTestId("attempts-total")).toHaveText("9");
+  await expect(page.getByTestId("orders")).toHaveText("6");
+  await expect(page.getByTestId("duplicates")).toHaveText("3");
+
+  const run = page
+    .getByTestId("run-row")
+    .filter({ hasText: "Successful Delivery" })
+    .first();
+  await run.click();
+  await expect(run).toHaveAttribute("aria-pressed", "true");
+  await expect(batch).toBeHidden();
+  await expect(page.locator(".result")).toContainText("Selected");
+});
+
+test("returning to a visible tab refreshes the snapshot while SSE stays open", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.getByText("Live updates", { exact: true })).toBeVisible();
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "hidden",
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const request = page.waitForRequest(
+    (candidate) =>
+      new URL(candidate.url()).pathname === "/api/deliveries" &&
+      candidate.method() === "GET",
+  );
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "visible",
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await request;
+  await expect(page.getByText("Live updates", { exact: true })).toBeVisible();
+});
