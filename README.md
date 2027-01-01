@@ -1,31 +1,33 @@
 # HookRelay | Webhook Delivery Engine
 
-[**Open the live demo**](https://hookrelay-replay-at7j.onrender.com/)
+[![CI](https://github.com/NairiGy/hookrelay/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/NairiGy/hookrelay/actions/workflows/check.yml)
+[**Open the live demo**](https://hookrelay-replay-at7j.onrender.com/) · [Architecture and failure recovery](docs/architecture.md)
 
-HookRelay delivers webhooks, processes background jobs, and lets you inspect retries and replays in a live dashboard. The API, worker, and dashboard run in a single Next.js service.
+**An order was saved, but the webhook sender timed out. Is it safe to retry?**
 
-## System Architecture
+HookRelay demonstrates how to retry a webhook without creating a second order. The sender keeps the event ID across attempts. The built-in receiver uses that ID to recognize the event and return the original order.
 
-![HookRelay architecture diagram showing a timeout, retry, and reuse of the saved order](docs/architecture.png)
+In a fresh session, choose **Lost Ack**, wait five seconds, then choose **Replay Original**. Check the order ID before and after replay.
 
-### Key Engineering Decisions
+![Two attempts, one order. The sender times out, then replays the event and the receiver reuses the saved order.](docs/lost-ack.gif)
 
-- **Durable ingestion.** `POST /api/events` saves the event and delivery in PostgreSQL before enqueueing in BullMQ. A reconciliation pass recovers persisted deliveries if enqueueing fails.
-- **Database-enforced idempotency.** The receiver uses `UNIQUE(event_id)` to save one order per event and returns the existing order on repeat delivery.
-- **HMAC-SHA256 verification.** The worker signs outbound requests with `X-Webhook-Signature`. The receiver returns `401` for invalid signatures before writing an order.
-- **Live updates.** Redis Pub/Sub carries status updates to the SSE endpoint, which signals the browser to fetch a fresh delivery snapshot. The diagram animates the recorded stages.
+## System architecture
 
-## Interactive Demo Scenarios
+![Webhook delivery from the dashboard through the API and worker to the receiver, with PostgreSQL storage and Redis updates](docs/architecture.png)
 
-Try a few scenarios, then select a run to see its path and delivery details.
+### Key engineering decisions
 
-- **Happy Path** sends a signed webhook and saves one order.
-- **Duplicate Event** delivers the same event twice and reuses the saved order.
-- **Timeout + Retry** lets the first attempt time out and schedules an automatic retry with backoff.
-- **Invalid HMAC** returns `401` from the receiver so the worker can record the rejection.
-- **Lost Ack** saves the order but delays the acknowledgment past the timeout so you can try **Replay Original**.
-- **Burst (5×)** schedules three Happy Path events, one Duplicate Event, and one Timeout + Retry.
+- **Durable ingestion.** PostgreSQL stores the event and queued delivery together. A reconciliation pass recovers work if enqueueing in BullMQ fails.
+- **Receiver idempotency.** A database constraint on `demo_orders.event_id` prevents concurrent requests from creating two orders for one event.
+- **Signed requests.** The worker signs the event ID, timestamp and body with HMAC-SHA256. The receiver rejects invalid signatures before writing an order.
+- **Live updates.** Redis Pub/Sub and Server-Sent Events tell the dashboard when to fetch a fresh database snapshot.
 
-## Tech Stack
+[Explore the recovery matrix, trade-offs and limits](docs/architecture.md) · [AI-assisted development](AI-DEVELOPMENT.md)
+
+## More scenarios
+
+Try **Happy Path**, **Duplicate Event**, **Timeout + Retry**, **Invalid HMAC** or **Burst (5×)**. Select any run to inspect its attempts. **Replay as New Event** gives the payload a new identity, so it can create another order.
+
+## Tech stack
 
 Next.js (App Router) · TypeScript · Tailwind CSS · BullMQ · PostgreSQL · Redis · Server-Sent Events
