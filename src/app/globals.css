@@ -796,6 +796,24 @@ button.compact {
   color: #bac8dc;
   font-size: 0.78rem;
 }
+.result strong {
+  display: block;
+}
+.totals {
+  border-left: 1px solid #394658;
+  padding-left: 1.2rem;
+}
+.totals h2 {
+  color: var(--muted);
+  font-size: 0.69rem;
+  margin-bottom: 0.1rem;
+}
+@media (max-width: 72rem) {
+  .totals {
+    padding-left: 0;
+    border-left: 0;
+  }
+}
 .result b {
   color: var(--text);
 }
@@ -813,7 +831,6 @@ button.compact {
   font-size: 1.04rem;
   font-weight: 700;
   color: var(--text);
-  order: -1;
 }
 .metrics div:last-child dd {
   color: #d1a2ff;

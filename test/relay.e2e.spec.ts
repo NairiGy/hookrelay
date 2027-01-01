@@ -18,7 +18,7 @@ test("scenario buttons recover as event slots refill", async ({ page }) => {
   await page.goto("/");
 
   const cooldown = page.getByText("Cooling down — slots refilling...");
-  const happyPath = page.getByRole("button", { name: "Happy Path" });
+  const happyPath = page.getByRole("button", { name: "Successful Delivery" });
   const burst = page.getByRole("button", { name: "Burst (5×)" });
   await expect(cooldown).toBeVisible();
   await expect(happyPath).toBeDisabled();
@@ -36,8 +36,9 @@ test("lost acknowledgment and manual replay leave two attempts and one actual or
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto("/");
   const simulate = page.getByRole("button", {
-    name: "Simulate lost acknowledgment",
+    name: "Lost Response",
   });
+  await expect(page.getByText("Session totals", { exact: true })).toBeVisible();
   await expect(simulate).toBeInViewport();
   await simulate.click();
   const failed = page.getByTestId("run-row").filter({ hasText: "Failed" });
@@ -56,9 +57,12 @@ test("lost acknowledgment and manual replay leave two attempts and one actual or
   ).toBeVisible();
   await expect(page.getByTestId("orders")).toHaveText("1");
   const orderId = await page.getByTestId("selected-order").textContent();
-  expect(orderId).toBeTruthy();
-  const replayAction = page.getByRole("button", {
-    name: "Replay original event",
+  expect(orderId).toMatch(/^[a-f0-9-]{36}$/u);
+  await expect(page.locator(".guide code")).toHaveText(
+    orderId?.slice(0, 8) ?? "",
+  );
+  const replayAction = page.locator(".overview").getByRole("button", {
+    name: "Retry Same Event",
     exact: true,
   });
   await expect(replayAction).toBeInViewport();
@@ -71,6 +75,9 @@ test("lost acknowledgment and manual replay leave two attempts and one actual or
   });
   await expect(replay).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText(/Duplicate prevented/)).toBeVisible();
+  await expect(page.locator(".guide code")).toHaveText(
+    orderId?.slice(0, 8) ?? "",
+  );
   await expect(page.getByTestId("selected-order")).toHaveText(orderId ?? "");
   await expect(page.getByTestId("attempts-total")).toHaveText("2");
   await expect(page.getByTestId("duplicates")).toHaveText("1");
