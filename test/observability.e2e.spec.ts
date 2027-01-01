@@ -24,12 +24,9 @@ test("observes happy, duplicate, retry and rejection with run-specific paths", a
   ).toBeVisible();
   await expect(selectedTrace.getByText(/^SSE refresh$/i)).toBeVisible();
   await expect(happy).toContainText("Delivered");
-  await expect(happy).toHaveAttribute("aria-pressed", "false");
-  await expect(selectedEvent).toHaveCount(0);
-  await expect(selectedTrace).toHaveAttribute("data-selected-trace", "");
+  await expect(happy).toHaveAttribute("aria-pressed", "true");
   const happyEvent = (await happy.getAttribute("data-event")) ?? "";
   expect(happyEvent).toBeTruthy();
-  await happy.press("Enter");
   await expect(selectedEvent).toHaveText(happyEvent);
   const receipt = page.locator("[data-edge=receipt]");
   const submit = page.locator("[data-edge=submit]");
@@ -47,9 +44,24 @@ test("observes happy, duplicate, retry and rejection with run-specific paths", a
     page.locator(rows).filter({ hasText: "Deduplicated" }),
   ).toHaveCount(1);
   await expect(page.getByTestId("orders")).toHaveText("2");
+  const duplicate = page.locator(rows).filter({ hasText: "Deduplicated" });
+  await expect(duplicate).toHaveAttribute("aria-pressed", "true");
+  await expect(selectedEvent).toHaveText(
+    (await duplicate.getAttribute("data-event")) ?? "",
+  );
+  await happy.press("Enter");
+  await expect(selectedEvent).toHaveText(happyEvent);
   await page.getByRole("button", { name: "Timeout + Retry" }).click();
   const retry = page.locator(rows).filter({ hasText: "Timeout + Retry" });
   await expect(retry).toContainText("Deduplicated", { timeout: 13000 });
+  const retryEvent = (await retry.getAttribute("data-event")) ?? "";
+  expect(retryEvent).toBeTruthy();
+  await expect(selectedEvent).toHaveText(retryEvent);
+  await happy.hover();
+  await expect(selectedEvent).toHaveText(retryEvent);
+  await happy.focus();
+  await expect(selectedEvent).toHaveText(retryEvent);
+  await happy.press("Enter");
   await expect(selectedEvent).toHaveText(happyEvent);
   const happyTrace =
     (await selectedTrace.getAttribute("data-selected-trace")) ?? "";
@@ -66,8 +78,6 @@ test("observes happy, duplicate, retry and rejection with run-specific paths", a
     "data-selected-trace",
     happyTrace,
   );
-  const retryEvent = (await retry.getAttribute("data-event")) ?? "";
-  expect(retryEvent).toBeTruthy();
   await retry.click();
   await expect(selectedEvent).toHaveText(retryEvent);
   await expect(selectedTrace).not.toHaveAttribute(
@@ -105,7 +115,9 @@ test("observes happy, duplicate, retry and rejection with run-specific paths", a
   await expect(
     page.locator(rows).filter({ hasText: "Invalid HMAC" }),
   ).toContainText("Failed");
-  await page.locator(rows).filter({ hasText: "Invalid HMAC" }).click();
+  await expect(
+    page.locator(rows).filter({ hasText: "Invalid HMAC" }),
+  ).toHaveAttribute("aria-pressed", "true");
   const reject = page.locator("[data-edge=reject]");
   await expect(reject).toHaveAttribute("data-highlighted", "true");
   await expect(reject).toHaveAttribute("data-focus", "outcome");
@@ -228,7 +240,7 @@ test("lost acknowledgment separates original replay from a new event", async ({
     .click();
   const original = page.locator(rows).first();
   await expect(original).toContainText("Failed", { timeout: 16000 });
-  await original.click();
+  await expect(original).toHaveAttribute("aria-pressed", "true");
   const event = await original.getAttribute("data-event");
   const orderId = await page.getByTestId("selected-order").textContent();
   expect(orderId).toBeTruthy();
@@ -237,7 +249,7 @@ test("lost acknowledgment separates original replay from a new event", async ({
     .click();
   const duplicate = page.locator(rows).filter({ hasText: "Deduplicated" });
   await expect(duplicate).toHaveAttribute("data-event", event ?? "");
-  await duplicate.click();
+  await expect(duplicate).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("orders")).toHaveText("1");
   await expect(page.getByTestId("selected-order")).toHaveText(orderId ?? "");
   const lookup = page.locator("[data-edge=duplicate]");
@@ -260,7 +272,7 @@ test("lost acknowledgment separates original replay from a new event", async ({
   const healthy = page.locator(rows).filter({ hasText: "Happy Path" });
   await expect(healthy).toContainText("Delivered");
   await expect(healthy).not.toHaveAttribute("data-event", event ?? "");
-  await healthy.click();
+  await expect(healthy).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("orders")).toHaveText("2");
   await expect(page.getByTestId("selected-order")).not.toHaveText(
     orderId ?? "",

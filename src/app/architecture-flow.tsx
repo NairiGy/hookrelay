@@ -85,8 +85,8 @@ function outcomeHighlight(run: Run | undefined): OutcomeHighlight | undefined {
       if (last?.outcome === "timeout")
         return {
           tone: "failed",
-          node: last.receipt ? "receiver" : "worker",
-          label: "Acknowledgment timed out",
+          node: "worker",
+          label: "Sender timed out",
           edges: ["retry"],
         };
       return {
@@ -243,6 +243,11 @@ export default function ArchitectureFlow({
     >
       <div className="panel-head">
         <h2>Live Architecture Flow</h2>
+        {shown && (
+          <p className="flow-hint">
+            Follow steps 1–8 from submission to live refresh.
+          </p>
+        )}
         <button
           type="button"
           className="compact"
@@ -258,10 +263,6 @@ export default function ArchitectureFlow({
       </div>
       {shown && (
         <>
-          <p className="flow-hint">
-            Receiver and worker publish status updates. SSE signals the browser
-            to refresh deliveries.
-          </p>
           <div
             className="diagram-scroll"
             id="architecture-diagram"
@@ -407,7 +408,7 @@ export default function ArchitectureFlow({
                 {wires.map(([edge, { label, tone }]) => {
                   if (!label) return null;
                   const width =
-                    label.text.length * 5.9 + (label.step ? 34 : 18);
+                    label.text.length * 6.7 + (label.step ? 34 : 18);
                   return (
                     <g
                       className="wire-pill"

@@ -28,6 +28,7 @@ type Filter = "all" | "active" | "failed" | "finished";
 type Tab = "attempts" | "payload" | "headers";
 
 const blank: Snapshot = {
+  summary: { attempts: 0, duplicates: 0 },
   deliveries: [],
   orders: [],
   queue: null,
@@ -39,6 +40,7 @@ const scenarioActions: {
   tone: string;
   icon: IconName;
 }[] = [
+  { kind: "lost-ack", title: "Lost Ack", tone: "amber", icon: "clock" },
   { kind: "normal", title: "Happy Path", tone: "mint", icon: "check" },
   { kind: "duplicate", title: "Duplicate Event", tone: "violet", icon: "copy" },
   {
@@ -48,14 +50,94 @@ const scenarioActions: {
     icon: "clock",
   },
   { kind: "invalid-hmac", title: "Invalid HMAC", tone: "red", icon: "shield" },
-  {
-    kind: "lost-ack",
-    title: "Lost Ack",
-    tone: "amber",
-    icon: "clock",
-  },
   { kind: "burst", title: "Burst (5×)", tone: "blue", icon: "zap" },
 ];
+
+const scenarioHelp: Record<Scenario, string> = {
+  "lost-ack":
+    "The order is saved, but the reply arrives too late. Replay it manually.",
+  normal: "Send one signed webhook and create one order.",
+  duplicate: "Send the same event twice. The second delivery reuses the order.",
+  "retry-timeout":
+    "The first reply arrives too late. Watch the worker retry automatically.",
+  "invalid-hmac":
+    "The receiver rejects a bad signature before saving an order.",
+  burst:
+    "Send five events together, including a duplicate and a timeout. Uses five slots.",
+};
+
+function canReplay(run: Run) {
+  return (
+    run.number === run.delivery.run && run.status === "failed" && run.number < 5
+  );
+}
+
+function latestReceipt(run?: Run) {
+  return run?.attempts.filter((attempt) => attempt.receipt).at(-1)?.receipt;
+}
+
+function ReplayGuide({
+  run,
+  orderId,
+  pending,
+  replay,
+}: {
+  run: Run;
+  orderId?: string;
+  pending: boolean;
+  replay: () => void;
+}) {
+  const receipt = latestReceipt(run);
+  if (
+    run.number > 1 &&
+    run.status === "delivered" &&
+    receipt === "duplicate" &&
+    orderId
+  ) {
+    return (
+      <p className="guide success" role="status">
+        <strong>Duplicate prevented</strong> The receiver recognized the event
+        and reused order <code>{orderId}</code>
+      </p>
+    );
+  }
+  if (run.delivery.scenario !== "lost-ack" || run.number !== run.delivery.run)
+    return null;
+  if (!terminal(run.status)) {
+    return (
+      <p className="guide" role="status">
+        {run.number > 1
+          ? "Replaying the same event. Waiting for the receiver…"
+          : receipt === "created"
+            ? "The order is saved. The sender waits up to five seconds for a reply."
+            : "Sending the order. The receiver will delay its reply."}
+      </p>
+    );
+  }
+  if (
+    !canReplay(run) ||
+    run.attempts.at(-1)?.outcome !== "timeout" ||
+    receipt !== "created" ||
+    !orderId
+  )
+    return null;
+  return (
+    <div className="guide">
+      <span role="status">
+        Order <code>{orderId}</code> was saved. Send the same event again to
+        check for a duplicate.
+      </span>
+      <button
+        type="button"
+        aria-label="Replay original event"
+        disabled={pending}
+        onClick={replay}
+      >
+        <Icon name="replay" /> Replay Original
+      </button>
+    </div>
+  );
+}
 
 function Inspector({
   run,
@@ -73,9 +155,7 @@ function Inspector({
   const [tab, setTab] = useState<Tab>("attempts");
   const current = run?.number === run?.delivery.run;
   const last = run?.attempts.at(-1);
-  const receipts =
-    run?.attempts.flatMap(({ receipt }) => (receipt ? [receipt] : [])) ?? [];
-  const activeReceipt = receipts.at(-1);
+  const activeReceipt = latestReceipt(run);
   const receiver =
     activeReceipt === "duplicate"
       ? "Existing order reused"
@@ -187,12 +267,7 @@ function Inspector({
             <button
               type="button"
               className="compact"
-              disabled={
-                !current ||
-                run.status !== "failed" ||
-                run.number >= 5 ||
-                pending
-              }
+              disabled={!canReplay(run) || pending}
               onClick={() => action("replay-original")}
             >
               <span className="action-icon" aria-hidden="true">
@@ -211,6 +286,10 @@ function Inspector({
               Replay as New Event
             </button>
           </div>
+          <p className="replay-help">
+            Replay Original keeps the event ID. Replay as New Event creates a
+            fresh ID and can create another order.
+          </p>
           <div className="tabs" role="group" aria-label="Inspector views">
             {(["payload", "headers", "attempts"] as const).map((view) => (
               <button
@@ -301,7 +380,10 @@ export default function Dashboard() {
   const [ready, setReady] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [connected, setConnected] = useState(false);
-  const [selectedId, select] = useState("");
+  const [selection, select] = useState<{
+    runId: string;
+    followDelivery?: string;
+  }>({ runId: "" });
   const [filter, setFilter] = useState<Filter>("all");
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
@@ -429,10 +511,17 @@ export default function Dashboard() {
           ? status === "delivered"
           : status === "failed"),
   );
-  const selected = liveRuns.find(({ id }) => id === selectedId);
+  const selected = liveRuns.find(({ id, delivery, number }) =>
+    selection.followDelivery
+      ? delivery.id === selection.followDelivery && number === delivery.run
+      : id === selection.runId,
+  );
   const order = live.orders.find(
     ({ eventId }) => eventId === selected?.delivery.eventId,
   );
+  const focused = selected ?? liveRuns[0];
+  const last = focused?.attempts.at(-1);
+  const receipt = latestReceipt(focused);
   const scope = live.queue ? String(live.queue.waiting) : "—";
   const { slots } = eventSlots;
   const packets = liveRuns
@@ -473,6 +562,7 @@ export default function Dashboard() {
           });
       const result = (await response.json()) as {
         runId?: string;
+        deliveryId?: string;
         error?: string;
         eventSlots?: EventSlotAvailability;
         deliveries?: { runId: string }[];
@@ -489,6 +579,12 @@ export default function Dashboard() {
         result.runId,
       ];
       setAnimated((prior) => new Set([...prior, ...ids]));
+      if (action !== "burst")
+        select({
+          runId: result.runId,
+          followDelivery:
+            action === "duplicate" ? result.deliveryId : undefined,
+        });
       setFilter("all");
       await refresh();
     } catch (error) {
@@ -511,7 +607,7 @@ export default function Dashboard() {
               <Icon name="activity" />
             </span>
             <div>
-              <strong>Webhook Delivery Engine</strong>
+              <strong>HookRelay · Webhook Delivery Engine</strong>
               <small>
                 Idempotent queue, HMAC signing &amp; live SSE telemetry
               </small>
@@ -568,7 +664,8 @@ export default function Dashboard() {
                       ? "Lost Ack (Simulate lost acknowledgment)"
                       : undefined
                   }
-                  aria-describedby={kind === "burst" ? "burst-help" : undefined}
+                  aria-describedby={kind + "-help"}
+                  title={scenarioHelp[kind]}
                   onClick={() => {
                     void submit(kind);
                   }}
@@ -578,15 +675,15 @@ export default function Dashboard() {
                   </span>
                   {title}
                 </button>
-                {kind === "normal" && (
+                <span className="sr-only" id={kind + "-help"}>
+                  {scenarioHelp[kind]}
+                </span>
+                {kind === "lost-ack" && (
                   <span className="scenario-divider" aria-hidden="true" />
                 )}
               </Fragment>
             ))}
           </div>
-          <span className="sr-only" id="burst-help">
-            Burst requires five event slots in this visitor session.
-          </span>
           {notice && (
             <p className="error" role="alert">
               {notice}
@@ -594,6 +691,80 @@ export default function Dashboard() {
           )}
         </section>
       </header>
+      <section className="overview" aria-label="Delivery overview">
+        <div className="result" role="status">
+          {focused ? (
+            <>
+              <span>
+                {selected ? "Selected" : "Latest"} · {runLabel(focused)}
+              </span>
+              <span>
+                Sender{" "}
+                <b data-tone={focused.status}>
+                  {last?.outcome === "timeout" && focused.status === "failed"
+                    ? "Timed out"
+                    : last?.httpStatus != null
+                      ? "HTTP " + last.httpStatus
+                      : outcome(focused)}
+                </b>
+              </span>
+              <span>
+                Receiver{" "}
+                <b
+                  data-tone={
+                    receipt
+                      ? "delivered"
+                      : last?.httpStatus === 401
+                        ? "failed"
+                        : undefined
+                  }
+                >
+                  {receipt === "duplicate"
+                    ? "Order reused"
+                    : receipt === "created"
+                      ? "Order created"
+                      : last?.httpStatus === 401
+                        ? "Signature rejected"
+                        : "No receipt yet"}
+                </b>
+              </span>
+            </>
+          ) : loaded ? (
+            <span>
+              <strong>Start with Lost Ack.</strong> What if the order is saved
+              but the sender gets no reply?
+            </span>
+          ) : (
+            "Loading outcomes…"
+          )}
+        </div>
+        <dl className="metrics" aria-label="Session totals">
+          <div>
+            <dt>Delivery attempts</dt>
+            <dd data-testid="attempts-total">
+              {loaded ? live.summary.attempts : "—"}
+            </dd>
+          </div>
+          <div>
+            <dt>Orders created</dt>
+            <dd data-testid="orders">{loaded ? live.orders.length : "—"}</dd>
+          </div>
+          <div>
+            <dt>Duplicates prevented</dt>
+            <dd data-testid="duplicates">
+              {loaded ? live.summary.duplicates : "—"}
+            </dd>
+          </div>
+        </dl>
+        {selected && (
+          <ReplayGuide
+            run={selected}
+            orderId={order?.id}
+            pending={pending}
+            replay={() => void submit("replay-original")}
+          />
+        )}
+      </section>
       <ArchitectureFlow
         selected={
           selected && {
@@ -643,7 +814,7 @@ export default function Dashboard() {
                     data-event={run.delivery.eventId}
                     aria-pressed={selected?.id === run.id}
                     aria-controls="inspector"
-                    onClick={() => select(run.id)}
+                    onClick={() => select({ runId: run.id })}
                   >
                     <span className="run-description">
                       <strong>{scenarioLabel[run.delivery.scenario]}</strong>
@@ -672,14 +843,10 @@ export default function Dashboard() {
               {loaded
                 ? liveRuns.length
                   ? "No runs match this filter."
-                  : "Trigger a delivery to see its route and outcome."
+                  : "Choose Lost Ack above to try a manual replay."
                 : "Loading deliveries…"}
             </p>
           )}
-          <div className="order-tally">
-            <span>Receiver orders in this session</span>
-            <strong data-testid="orders">{live.orders.length}</strong>
-          </div>
         </section>
         <Inspector
           run={selected}

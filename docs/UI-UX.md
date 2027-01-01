@@ -25,7 +25,7 @@ Run `npm run verify` for formatting, lint, type checks, and unit tests. Install 
 
 ## Preserve the behavior
 
-In a fresh session, **Lost Ack** records one receiver order even though the sender times out after five seconds. Select the failed run and choose **Replay Original** to start a second run for the same event. Select either run to inspect its attempt and receiver order. **Replay as New Event** creates a fresh event and order.
+In a fresh session, **Lost Ack** records one receiver order even though the sender times out after five seconds. The inspector selects the failed run automatically. Choose **Replay Original** above the diagram to inspect the new run for the same event. Select either run to inspect its attempt and receiver order. **Replay as New Event** creates a fresh event and order.
 
 The other controls exercise a healthy send, a confirmed duplicate, a timeout and automatic retry, a rejected signature, and a five-event burst. Burst mixes three healthy sends with one duplicate and one timeout followed by a retry. Delivery Runs updates live, and the Redis Store card counts this visitor’s waiting and scheduled BullMQ jobs. The dashboard shows up to 30 event slots and restores one every two seconds. At zero slots, it shows a cooldown and automatically re-enables event creation when a slot refills. Burst re-enables at five slots.
 
@@ -37,8 +37,9 @@ Check desktop and narrow mobile widths. Keep controls keyboard-operable with vis
 
 Record confirmed drift here and link the corresponding `ui-ux` or `documentation` issue. See [agent instructions](../AGENTS.md#repository-conventions) for the issue contents and when follow-up can ship separately.
 
-| Status | Affected file or view | Current truth and expected update | Issue and acceptance evidence |
-| ------ | --------------------- | --------------------------------- | ----------------------------- |
+| Status           | Affected file or view   | Current truth and expected update                                                                       | Issue and acceptance evidence                                                                                     |
+| ---------------- | ----------------------- | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Resolved locally | Dashboard and inspector | Single scenarios and replay now select the new run. Burst preserves selection. Totals span the session. | [Guided browser check](../test/relay.e2e.spec.ts#L33) and [totals check](../test/relay.integration.test.ts#L121). |
 
 ## New-chat kickoff
 

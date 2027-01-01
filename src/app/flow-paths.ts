@@ -16,7 +16,7 @@ export const diagram = { width: 1120, height: 440, cardRadius: 8 };
 
 export const lanes = [
   { title: "01 · CLIENT EDGE", x: 20, width: 200 },
-  { title: "02 · RENDER NEXT.JS SERVICE MONOLITH", x: 315, width: 520 },
+  { title: "02 · NEXT.JS SERVICE", x: 315, width: 520 },
   { title: "03 · DATA & BROKER", x: 915, width: 185 },
 ];
 
@@ -31,7 +31,7 @@ export const nodes = {
   worker: {
     title: "BullMQ Worker",
     detail: "Sign, send & retry",
-    caption: "worker_runtime:embedded",
+    caption: "Embedded in Next.js",
     icon: "cog",
     tone: "amber",
     bounds: [342, 88, 194, 88],
@@ -62,7 +62,7 @@ export const nodes = {
   },
   postgres: {
     title: "PostgreSQL",
-    detail: "Events, runs & orders",
+    detail: "Events, runs, orders",
     caption: "UNIQUE(event_id)",
     icon: "database",
     tone: "sky",
@@ -70,7 +70,7 @@ export const nodes = {
   },
   redis: {
     title: "Redis Store",
-    detail: "BullMQ queue + Pub/Sub",
+    detail: "BullMQ + Pub/Sub",
     icon: "layers",
     tone: "rose",
     bounds: [932, 252, 152, 140],
@@ -217,7 +217,10 @@ export const paths = {
       [905, 214],
       [905, 164],
     ],
-    { tone: "mint", label: { text: "Store event + run", at: [788, 214] } },
+    {
+      tone: "mint",
+      label: { text: "Store event + run", at: [778, 214], step: 2 },
+    },
   ),
   persistAck: external(
     ports.pgPersist,
@@ -227,7 +230,7 @@ export const paths = {
       [916, 192],
       [916, 232],
     ],
-    { tone: "cyan", label: { text: "Run stored", at: [788, 232], step: 2 } },
+    { tone: "cyan" },
   ),
   enqueue: external(
     ports.apiEnqueue,
@@ -269,7 +272,7 @@ export const paths = {
   receipt: external(ports.receiverCommit, ports.pgCommit, [], {
     tone: "mint",
     label: {
-      text: "Dedup & commit",
+      text: "Check ID",
       at: [873, 109],
       step: 6,
       description:
@@ -375,12 +378,6 @@ export const paths = {
       tone: "cyan",
       dotted: true,
       arrow: false,
-      label: {
-        text: "Worker publishes",
-        at: [706, 190],
-        description:
-          "After saving the attempt result, the worker publishes a status update to Redis.",
-      },
     },
   ),
 

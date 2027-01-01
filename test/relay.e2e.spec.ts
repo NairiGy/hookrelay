@@ -8,6 +8,7 @@ test("scenario buttons recover as event slots refill", async ({ page }) => {
     route.fulfill({
       json: {
         deliveries: [],
+        summary: { attempts: 0, duplicates: 0 },
         orders: [],
         queue: null,
         eventSlots: { slots: 0, nextRefillInMs: 2000 },
@@ -32,29 +33,47 @@ test("scenario buttons recover as event slots refill", async ({ page }) => {
 test("lost acknowledgment and manual replay leave two attempts and one actual order", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto("/");
-  await page
-    .getByRole("button", { name: "Simulate lost acknowledgment" })
-    .click();
+  const simulate = page.getByRole("button", {
+    name: "Simulate lost acknowledgment",
+  });
+  await expect(simulate).toBeInViewport();
+  await simulate.click();
   const failed = page.getByTestId("run-row").filter({ hasText: "Failed" });
   await expect(failed).toBeVisible({
     timeout: 18000,
   });
-  await failed.click();
+  await expect(page.locator(".result")).toContainText("Timed out");
+  await expect(page.locator(".result")).toContainText("Order created");
+  await expect(page.getByTestId("duplicates")).toHaveText("0");
+  await expect(
+    page.locator('[data-node="worker"] .flow-outcome-label'),
+  ).toHaveText("Sender timed out");
+  await expect(failed).toHaveAttribute("aria-pressed", "true");
   await expect(
     page.getByTestId("attempt").getByText("Timeout", { exact: true }),
   ).toBeVisible();
   await expect(page.getByTestId("orders")).toHaveText("1");
-  await page
-    .getByRole("button", { name: "Replay Original", exact: true })
-    .click();
+  const orderId = await page.getByTestId("selected-order").textContent();
+  expect(orderId).toBeTruthy();
+  const replayAction = page.getByRole("button", {
+    name: "Replay original event",
+    exact: true,
+  });
+  await expect(replayAction).toBeInViewport();
+  await replayAction.click();
   const replay = page
     .getByTestId("run-row")
     .filter({ hasText: "Deduplicated" });
   await expect(replay).toBeVisible({
     timeout: 12000,
   });
-  await replay.click();
+  await expect(replay).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText(/Duplicate prevented/)).toBeVisible();
+  await expect(page.getByTestId("selected-order")).toHaveText(orderId ?? "");
+  await expect(page.getByTestId("attempts-total")).toHaveText("2");
+  await expect(page.getByTestId("duplicates")).toHaveText("1");
   await expect(page.getByTestId("run-row")).toHaveCount(2);
   await expect(page.getByTestId("attempt")).toHaveCount(1);
   await expect(page.getByTestId("orders")).toHaveText("1");

@@ -294,8 +294,20 @@ export async function snapshot(db: Database, sessionId: string) {
         .innerJoin(events, eq(events.id, orders.eventId))
         .where(eq(events.sessionId, sessionId))
         .orderBy(desc(orders.createdAt));
+      const [summary] = await tx
+        .select({
+          attempts: count(),
+          duplicates:
+            sql<number>`count(*) filter (where ${attempts.receipt} = 'duplicate')`.mapWith(
+              Number,
+            ),
+        })
+        .from(attempts)
+        .innerJoin(deliveries, eq(deliveries.id, attempts.deliveryId))
+        .where(eq(deliveries.sessionId, sessionId));
       const { bucket, now } = await readEventSlots(tx, sessionId);
       return {
+        summary: summary ?? { attempts: 0, duplicates: 0 },
         eventSlots: slotAvailability(bucket, now),
         deliveries: rows.map(({ delivery, scenario, burstIndex, payload }) => ({
           payload,
