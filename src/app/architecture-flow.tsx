@@ -85,8 +85,8 @@ function outcomeHighlight(run: Run | undefined): OutcomeHighlight | undefined {
       if (last?.outcome === "timeout")
         return {
           tone: "failed",
-          node: last.receipt ? "receiver" : "worker",
-          label: "Acknowledgment timed out",
+          node: "worker",
+          label: "Sender timed out",
           edges: ["retry"],
         };
       return {

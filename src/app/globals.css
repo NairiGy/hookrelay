@@ -747,7 +747,48 @@ button.compact {
   gap: 1rem;
   flex-wrap: wrap;
 }
+.overview strong,
+.guide code {
+  color: var(--text);
+}
+.guide {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  font: 0.9rem/1.35 var(--sans);
+  min-height: 1.9rem;
+}
+.guide code {
+  font: 0.78rem var(--mono);
+  overflow-wrap: anywhere;
+}
+.guide.success strong {
+  color: var(--mint);
+}
+.guide button,
+.scenario-actions [data-scenario="lost-ack"] {
+  background: #ffc65b;
+  color: #1b1509;
+  border-color: #ffc65b;
+  border-radius: 6px;
+}
+.guide button:hover:not(:disabled),
+.scenario-actions [data-scenario="lost-ack"]:hover:not(:disabled) {
+  background: #ffd486;
+  color: #1b1509;
+}
+.scenario-actions [data-scenario="lost-ack"] .action-icon {
+  color: inherit;
+}
+.replay-help {
+  color: var(--muted);
+  font: 0.82rem/1.45 var(--sans);
+  margin-top: 0.4rem;
+}
 .overview {
+  row-gap: 0.4rem;
   justify-content: space-between;
   padding: 0.7rem 0.9rem;
   background: #141922;
