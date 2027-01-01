@@ -3,11 +3,13 @@
 [![CI](https://github.com/NairiGy/hookrelay/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/NairiGy/hookrelay/actions/workflows/check.yml)
 [**Open the live demo**](https://hookrelay-replay-at7j.onrender.com/) · [Architecture and failure recovery](docs/architecture.md)
 
+_The live demo may take a moment to wake up after inactivity._
+
 **An order was saved, but the webhook sender timed out. Is it safe to retry?**
 
 HookRelay demonstrates how to retry a webhook without creating a second order. The sender keeps the event ID across attempts. The built-in receiver uses that ID to recognize the event and return the original order.
 
-In a fresh session, choose **Lost Ack**, wait five seconds, then choose **Replay Original**. Check the order ID before and after replay.
+In a fresh session, choose **Lost Response**, wait five seconds, then choose **Retry Same Event**. The same order ID appears twice. The session totals show two attempts and one order.
 
 ![Two attempts, one order. The sender times out, then replays the event and the receiver reuses the saved order.](docs/lost-ack.gif)
 
@@ -26,7 +28,9 @@ In a fresh session, choose **Lost Ack**, wait five seconds, then choose **Replay
 
 ## More scenarios
 
-Try **Happy Path**, **Duplicate Event**, **Timeout + Retry**, **Invalid HMAC** or **Burst (5×)**. Select any run to inspect its attempts. **Replay as New Event** gives the payload a new identity, so it can create another order.
+**Timeout + Retry** lets the worker retry automatically. **Burst (5×)** tracks five events together. Select a run to inspect its attempts. **Send as New Event** assigns a fresh ID, so the same payload can create another order.
+
+You can also try **Successful Delivery**, **Duplicate Delivery** and **Invalid Signature**.
 
 ## Tech stack
 
