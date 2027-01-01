@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { deliveries } from "../src/server/schema";
+import { attempts, deliveries, events, orders } from "../src/server/schema";
 import { makeService } from "../src/server/service";
 import {
   accept,
@@ -116,6 +116,83 @@ beforeAll(async () => {
 afterAll(async () => {
   if (engine) await engine.close();
 });
+
+it.skipIf(!enabled)(
+  "summarizes all session attempts and confirmed duplicates beyond the feed limit",
+  async () => {
+    const owner = randomUUID();
+    const otherOwner = randomUUID();
+    const fixtures = Array.from({ length: 23 }, (_, index) => ({
+      eventId: randomUUID(),
+      deliveryId: randomUUID(),
+      sessionId: index === 22 ? otherOwner : owner,
+      createdAt: new Date(Date.UTC(2020, 0, 1, 0, 0, index)),
+    }));
+    await engine.db.transaction(async (tx) => {
+      await tx.insert(events).values(
+        fixtures.map(({ eventId, sessionId, createdAt }) => ({
+          id: eventId,
+          sessionId,
+          createdAt,
+          idempotencyKey: eventId,
+          payload: JSON.stringify(event),
+          scenario: "normal" as const,
+        })),
+      );
+      await tx.insert(deliveries).values(
+        fixtures.map(({ eventId, deliveryId, sessionId, createdAt }) => ({
+          id: deliveryId,
+          eventId,
+          sessionId,
+          createdAt,
+          status: "delivered" as const,
+        })),
+      );
+      await tx.insert(orders).values(
+        fixtures.map(({ eventId }) => ({
+          eventId,
+          ...event.order,
+        })),
+      );
+      await tx.insert(attempts).values([
+        ...fixtures.map(({ deliveryId }) => ({
+          deliveryId,
+          run: 1,
+          number: 1,
+          outcome: "delivered" as const,
+          receipt: "created" as const,
+          headers: {},
+        })),
+        ...[fixtures[0], fixtures[22]].flatMap((fixture) =>
+          fixture
+            ? [
+                {
+                  deliveryId: fixture.deliveryId,
+                  run: 2,
+                  number: 1,
+                  outcome: "delivered" as const,
+                  receipt: "duplicate" as const,
+                  headers: {},
+                },
+              ]
+            : [],
+        ),
+      ]);
+    });
+    const state = await snapshot(engine.db, owner);
+    expect(state.deliveries).toHaveLength(20);
+    expect(state.orders).toHaveLength(22);
+    expect(state.summary).toEqual({ attempts: 23, duplicates: 1 });
+    expect((await snapshot(engine.db, otherOwner)).summary).toEqual({
+      attempts: 2,
+      duplicates: 1,
+    });
+    expect((await snapshot(engine.db, randomUUID())).summary).toEqual({
+      attempts: 0,
+      duplicates: 0,
+    });
+  },
+);
 
 it.skipIf(!enabled)(
   "recovers a committed enqueue, deduplicates submissions and one lost-ack replay",

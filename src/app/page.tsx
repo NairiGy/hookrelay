@@ -28,6 +28,7 @@ type Filter = "all" | "active" | "failed" | "finished";
 type Tab = "attempts" | "payload" | "headers";
 
 const blank: Snapshot = {
+  summary: { attempts: 0, duplicates: 0 },
   deliveries: [],
   orders: [],
   queue: null,
@@ -57,6 +58,10 @@ const scenarioActions: {
   { kind: "burst", title: "Burst (5×)", tone: "blue", icon: "zap" },
 ];
 
+function latestReceipt(run?: Run) {
+  return run?.attempts.filter((attempt) => attempt.receipt).at(-1)?.receipt;
+}
+
 function Inspector({
   run,
   orderId,
@@ -73,9 +78,7 @@ function Inspector({
   const [tab, setTab] = useState<Tab>("attempts");
   const current = run?.number === run?.delivery.run;
   const last = run?.attempts.at(-1);
-  const receipts =
-    run?.attempts.flatMap(({ receipt }) => (receipt ? [receipt] : [])) ?? [];
-  const activeReceipt = receipts.at(-1);
+  const activeReceipt = latestReceipt(run);
   const receiver =
     activeReceipt === "duplicate"
       ? "Existing order reused"
@@ -433,6 +436,9 @@ export default function Dashboard() {
   const order = live.orders.find(
     ({ eventId }) => eventId === selected?.delivery.eventId,
   );
+  const focused = selected ?? liveRuns[0];
+  const last = focused?.attempts.at(-1);
+  const receipt = latestReceipt(focused);
   const scope = live.queue ? String(live.queue.waiting) : "—";
   const { slots } = eventSlots;
   const packets = liveRuns
@@ -511,7 +517,7 @@ export default function Dashboard() {
               <Icon name="activity" />
             </span>
             <div>
-              <strong>Webhook Delivery Engine</strong>
+              <strong>HookRelay · Webhook Delivery Engine</strong>
               <small>
                 Idempotent queue, HMAC signing &amp; live SSE telemetry
               </small>
@@ -594,6 +600,69 @@ export default function Dashboard() {
           )}
         </section>
       </header>
+      <section className="overview" aria-label="Delivery overview">
+        <div className="result" role="status">
+          {focused ? (
+            <>
+              <span>
+                {selected ? "Selected" : "Latest"} · {runLabel(focused)}
+              </span>
+              <span>
+                Sender{" "}
+                <b data-tone={focused.status}>
+                  {last?.outcome === "timeout" && focused.status === "failed"
+                    ? "Timed out"
+                    : last?.httpStatus != null
+                      ? "HTTP " + last.httpStatus
+                      : outcome(focused)}
+                </b>
+              </span>
+              <span>
+                Receiver{" "}
+                <b
+                  data-tone={
+                    receipt
+                      ? "delivered"
+                      : last?.httpStatus === 401
+                        ? "failed"
+                        : undefined
+                  }
+                >
+                  {receipt === "duplicate"
+                    ? "Order reused"
+                    : receipt === "created"
+                      ? "Order created"
+                      : last?.httpStatus === 401
+                        ? "Signature rejected"
+                        : "No receipt yet"}
+                </b>
+              </span>
+            </>
+          ) : loaded ? (
+            "Run a scenario to compare sender and receiver outcomes."
+          ) : (
+            "Loading outcomes…"
+          )}
+        </div>
+        <dl className="metrics" aria-label="Session totals">
+          <div>
+            <dt>Delivery attempts</dt>
+            <dd data-testid="attempts-total">
+              {loaded ? live.summary.attempts : "—"}
+            </dd>
+          </div>
+          <div>
+            <dt>Orders created</dt>
+            <dd data-testid="orders">{loaded ? live.orders.length : "—"}</dd>
+          </div>
+          <div>
+            <dt>Duplicates prevented</dt>
+            <dd data-testid="duplicates">
+              {loaded ? live.summary.duplicates : "—"}
+            </dd>
+          </div>
+        </dl>
+      </section>
       <ArchitectureFlow
         selected={
           selected && {
@@ -676,10 +745,6 @@ export default function Dashboard() {
                 : "Loading deliveries…"}
             </p>
           )}
-          <div className="order-tally">
-            <span>Receiver orders in this session</span>
-            <strong data-testid="orders">{live.orders.length}</strong>
-          </div>
         </section>
         <Inspector
           run={selected}

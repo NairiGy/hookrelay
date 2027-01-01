@@ -8,6 +8,7 @@ test("scenario buttons recover as event slots refill", async ({ page }) => {
     route.fulfill({
       json: {
         deliveries: [],
+        summary: { attempts: 0, duplicates: 0 },
         orders: [],
         queue: null,
         eventSlots: { slots: 0, nextRefillInMs: 2000 },
@@ -40,6 +41,9 @@ test("lost acknowledgment and manual replay leave two attempts and one actual or
   await expect(failed).toBeVisible({
     timeout: 18000,
   });
+  await expect(page.locator(".result")).toContainText("Timed out");
+  await expect(page.locator(".result")).toContainText("Order created");
+  await expect(page.getByTestId("duplicates")).toHaveText("0");
   await failed.click();
   await expect(
     page.getByTestId("attempt").getByText("Timeout", { exact: true }),
@@ -55,6 +59,8 @@ test("lost acknowledgment and manual replay leave two attempts and one actual or
     timeout: 12000,
   });
   await replay.click();
+  await expect(page.getByTestId("attempts-total")).toHaveText("2");
+  await expect(page.getByTestId("duplicates")).toHaveText("1");
   await expect(page.getByTestId("run-row")).toHaveCount(2);
   await expect(page.getByTestId("attempt")).toHaveCount(1);
   await expect(page.getByTestId("orders")).toHaveText("1");
