@@ -36,39 +36,81 @@ const blank: Snapshot = {
 };
 const scenarioActions: {
   kind: Scenario;
-  title: string;
   tone: string;
   icon: IconName;
 }[] = [
-  { kind: "lost-ack", title: "Lost Ack", tone: "amber", icon: "clock" },
-  { kind: "normal", title: "Happy Path", tone: "mint", icon: "check" },
-  { kind: "duplicate", title: "Duplicate Event", tone: "violet", icon: "copy" },
+  { kind: "lost-ack", tone: "amber", icon: "clock" },
+  { kind: "normal", tone: "mint", icon: "check" },
+  { kind: "duplicate", tone: "violet", icon: "copy" },
   {
     kind: "retry-timeout",
-    title: "Timeout + Retry",
     tone: "amber",
     icon: "clock",
   },
-  { kind: "invalid-hmac", title: "Invalid HMAC", tone: "red", icon: "shield" },
-  { kind: "burst", title: "Burst (5×)", tone: "blue", icon: "zap" },
+  { kind: "invalid-hmac", tone: "red", icon: "shield" },
+  { kind: "burst", tone: "blue", icon: "zap" },
 ];
 
 const scenarioHelp: Record<Scenario, string> = {
   "lost-ack":
-    "The order is saved, but the reply arrives too late. Replay it manually.",
-  normal: "Send one signed webhook and create one order.",
+    "The receiver saves the order, but the sender times out. Retry manually to check that the order is reused.",
+  normal:
+    "Send a signed webhook and receive confirmation that the order was created.",
   duplicate: "Send the same event twice. The second delivery reuses the order.",
   "retry-timeout":
     "The first reply arrives too late. Watch the worker retry automatically.",
   "invalid-hmac":
-    "The receiver rejects a bad signature before saving an order.",
+    "Send an invalid HMAC signature. The receiver rejects the request before creating an order.",
   burst:
-    "Send five events together, including a duplicate and a timeout. Uses five slots.",
+    "Send five events in quick succession, including a duplicate and an automatic retry. Uses five event slots.",
 };
 
 function canReplay(run: Run) {
   return (
     run.number === run.delivery.run && run.status === "failed" && run.number < 5
+  );
+}
+
+type Selection =
+  { runId: string; followDelivery?: string } | { batch: string[] };
+
+function BurstSummary({
+  eventIds,
+  snapshot,
+}: {
+  eventIds: string[];
+  snapshot: Snapshot;
+}) {
+  const deliveries = snapshot.deliveries.filter((d) =>
+    eventIds.includes(d.eventId),
+  );
+  if (deliveries.length !== eventIds.length)
+    return (
+      <span data-testid="batch">
+        Burst summary requires all five events in the recent delivery feed.
+      </span>
+    );
+  const completed = deliveries.filter((d) => terminal(d.status)).length;
+  const failed = deliveries.filter((d) => d.status === "failed").length;
+  const attempts = deliveries.flatMap((d) => d.attempts);
+  const orders = snapshot.orders.filter((order) =>
+    eventIds.includes(order.eventId),
+  ).length;
+  const duplicates = attempts.filter((a) => a.receipt === "duplicate").length;
+  const done = completed === eventIds.length;
+  return (
+    <div data-testid="batch">
+      <strong data-tone={failed ? "failed" : done ? "delivered" : undefined}>
+        {done ? "Burst completed" : "Burst in progress"} · {completed} of{" "}
+        {eventIds.length} events finished
+        {failed > 0 && " · " + failed + " failed"}
+      </strong>
+      <span>
+        {attempts.length} {attempts.length === 1 ? "attempt" : "attempts"} ·{" "}
+        {orders} {orders === 1 ? "order" : "orders"} · {duplicates}{" "}
+        {duplicates === 1 ? "duplicate" : "duplicates"} prevented
+      </span>
+    </div>
   );
 }
 
@@ -97,7 +139,7 @@ function ReplayGuide({
     return (
       <p className="guide success" role="status">
         <strong>Duplicate prevented</strong> The receiver recognized the event
-        and reused order <code>{orderId}</code>
+        and reused order <code title={orderId}>{orderId.slice(0, 8)}</code>
       </p>
     );
   }
@@ -107,7 +149,7 @@ function ReplayGuide({
     return (
       <p className="guide" role="status">
         {run.number > 1
-          ? "Replaying the same event. Waiting for the receiver…"
+          ? "Retrying the same event. Waiting for the receiver…"
           : receipt === "created"
             ? "The order is saved. The sender waits up to five seconds for a reply."
             : "Sending the order. The receiver will delay its reply."}
@@ -124,16 +166,16 @@ function ReplayGuide({
   return (
     <div className="guide">
       <span role="status">
-        Order <code>{orderId}</code> was saved. Send the same event again to
-        check for a duplicate.
+        Order <code title={orderId}>{orderId.slice(0, 8)}</code> was saved. Send
+        the same event again to check for a duplicate.
       </span>
       <button
         type="button"
-        aria-label="Replay original event"
+
         disabled={pending}
         onClick={replay}
       >
-        <Icon name="replay" /> Replay Original
+        <Icon name="replay" /> Retry Same Event
       </button>
     </div>
   );
@@ -168,7 +210,7 @@ function Inspector({
     last?.httpStatus != null
       ? "HTTP " + last.httpStatus
       : last?.outcome === "timeout"
-        ? "No response"
+        ? "Timed out"
         : "—";
   let payload = run?.delivery.payload ?? "";
   try {
@@ -204,13 +246,13 @@ function Inspector({
         <>
           <dl className="lifecycle" aria-label="Run evidence">
             <div>
-              <dt>Admission</dt>
+              <dt>Event</dt>
               <dd data-evidence="confirmed">Stored</dd>
             </div>
             <div>
               <dt>Worker</dt>
               <dd data-evidence={last ? "confirmed" : undefined}>
-                {last ? "Attempt claimed" : "Awaiting claim"}
+                {last ? "Processing started" : "Waiting to start"}
               </dd>
             </div>
             <div>
@@ -230,7 +272,7 @@ function Inspector({
               </dd>
             </div>
             <div>
-              <dt>Acknowledgment</dt>
+              <dt>Sender</dt>
               <dd
                 data-evidence={
                   last?.outcome === "delivered"
@@ -273,7 +315,7 @@ function Inspector({
               <span className="action-icon" aria-hidden="true">
                 <Icon name="replay" />
               </span>
-              Replay Original
+              Retry Same Event
             </button>
             <button
               type="button"
@@ -283,11 +325,11 @@ function Inspector({
               }
               onClick={() => action("replay-new")}
             >
-              Replay as New Event
+              Send as New Event
             </button>
           </div>
           <p className="replay-help">
-            Replay Original keeps the event ID. Replay as New Event creates a
+            Retry Same Event keeps the event ID. Send as New Event creates a
             fresh ID and can create another order.
           </p>
           <div className="tabs" role="group" aria-label="Inspector views">
@@ -380,10 +422,7 @@ export default function Dashboard() {
   const [ready, setReady] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [connected, setConnected] = useState(false);
-  const [selection, select] = useState<{
-    runId: string;
-    followDelivery?: string;
-  }>({ runId: "" });
+  const [selection, select] = useState<Selection>({ runId: "" });
   const [filter, setFilter] = useState<Filter>("all");
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
@@ -473,6 +512,10 @@ export default function Dashboard() {
         });
       });
     }
+    function refreshOnReturn() {
+      if (document.visibilityState === "visible") void refresh();
+    }
+    document.addEventListener("visibilitychange", refreshOnReturn);
     void health();
     connect();
     const timer = setInterval(() => {
@@ -480,6 +523,7 @@ export default function Dashboard() {
       if (source?.readyState !== EventSource.OPEN) connect();
     }, 3500);
     return () => {
+      document.removeEventListener("visibilitychange", refreshOnReturn);
       disposed = true;
       source?.close();
       clearInterval(timer);
@@ -511,11 +555,15 @@ export default function Dashboard() {
           ? status === "delivered"
           : status === "failed"),
   );
-  const selected = liveRuns.find(({ id, delivery, number }) =>
-    selection.followDelivery
-      ? delivery.id === selection.followDelivery && number === delivery.run
-      : id === selection.runId,
-  );
+  const selected =
+    "batch" in selection
+      ? undefined
+      : liveRuns.find(({ id, delivery, number }) =>
+          selection.followDelivery
+            ? delivery.id === selection.followDelivery &&
+              number === delivery.run
+            : id === selection.runId,
+        );
   const order = live.orders.find(
     ({ eventId }) => eventId === selected?.delivery.eventId,
   );
@@ -565,7 +613,7 @@ export default function Dashboard() {
         deliveryId?: string;
         error?: string;
         eventSlots?: EventSlotAvailability;
-        deliveries?: { runId: string }[];
+        deliveries?: { runId: string; eventId: string }[];
       };
       if (response.status === 429 && result.eventSlots) {
         ++latest.current;
@@ -578,8 +626,12 @@ export default function Dashboard() {
       const ids = result.deliveries?.map(({ runId }) => runId) ?? [
         result.runId,
       ];
-      setAnimated((prior) => new Set([...prior, ...ids]));
-      if (action !== "burst")
+      setAnimated((prior) =>
+        action === "burst" ? new Set(ids) : new Set([...prior, ...ids]),
+      );
+      if (action === "burst" && result.deliveries)
+        select({ batch: result.deliveries.map((d) => d.eventId) });
+      else
         select({
           runId: result.runId,
           followDelivery:
@@ -609,7 +661,7 @@ export default function Dashboard() {
             <div>
               <strong>HookRelay · Webhook Delivery Engine</strong>
               <small>
-                Idempotent queue, HMAC signing &amp; live SSE telemetry
+                Signed webhooks, automatic retries and duplicate prevention
               </small>
             </div>
           </div>
@@ -643,12 +695,12 @@ export default function Dashboard() {
                       : null}
               </span>
               <strong className="slot-pill">
-                {slots}/{EVENT_SLOT_CAPACITY} slots
+                {slots}/{EVENT_SLOT_CAPACITY} event slots
               </strong>
             </div>
           </div>
           <div className="scenario-actions">
-            {scenarioActions.map(({ kind, title, tone, icon }) => (
+            {scenarioActions.map(({ kind, tone, icon }) => (
               <Fragment key={kind}>
                 <button
                   type="button"
@@ -659,11 +711,6 @@ export default function Dashboard() {
                     pending ||
                     slots < (kind === "burst" ? BURST_EVENT_SLOTS : 1)
                   }
-                  aria-label={
-                    kind === "lost-ack"
-                      ? "Lost Ack (Simulate lost acknowledgment)"
-                      : undefined
-                  }
                   aria-describedby={kind + "-help"}
                   title={scenarioHelp[kind]}
                   onClick={() => {
@@ -673,7 +720,7 @@ export default function Dashboard() {
                   <span className="action-icon" aria-hidden="true">
                     <Icon name={icon} />
                   </span>
-                  {title}
+                  {kind === "burst" ? "Burst (5×)" : scenarioLabel[kind]}
                 </button>
                 <span className="sr-only" id={kind + "-help"}>
                   {scenarioHelp[kind]}
@@ -693,7 +740,9 @@ export default function Dashboard() {
       </header>
       <section className="overview" aria-label="Delivery overview">
         <div className="result" role="status">
-          {focused ? (
+          {"batch" in selection ? (
+            <BurstSummary eventIds={selection.batch} snapshot={live} />
+          ) : focused ? (
             <>
               <span>
                 {selected ? "Selected" : "Latest"} · {runLabel(focused)}
@@ -731,31 +780,37 @@ export default function Dashboard() {
             </>
           ) : loaded ? (
             <span>
-              <strong>Start with Lost Ack.</strong> What if the order is saved
-              but the sender gets no reply?
+              <strong>Can you safely retry a failed webhook?</strong>
+              <span>
+                Start with Lost Response to see how the receiver prevents a
+                duplicate order.
+              </span>
             </span>
           ) : (
             "Loading outcomes…"
           )}
         </div>
-        <dl className="metrics" aria-label="Session totals">
-          <div>
-            <dt>Delivery attempts</dt>
-            <dd data-testid="attempts-total">
-              {loaded ? live.summary.attempts : "—"}
-            </dd>
-          </div>
-          <div>
-            <dt>Orders created</dt>
-            <dd data-testid="orders">{loaded ? live.orders.length : "—"}</dd>
-          </div>
-          <div>
-            <dt>Duplicates prevented</dt>
-            <dd data-testid="duplicates">
-              {loaded ? live.summary.duplicates : "—"}
-            </dd>
-          </div>
-        </dl>
+        <div className="totals">
+          <h2 id="session-totals">Session totals</h2>
+          <dl className="metrics" aria-labelledby="session-totals">
+            <div>
+              <dt>Delivery attempts</dt>
+              <dd data-testid="attempts-total">
+                {loaded ? live.summary.attempts : "—"}
+              </dd>
+            </div>
+            <div>
+              <dt>Orders created</dt>
+              <dd data-testid="orders">{loaded ? live.orders.length : "—"}</dd>
+            </div>
+            <div>
+              <dt>Duplicates prevented</dt>
+              <dd data-testid="duplicates">
+                {loaded ? live.summary.duplicates : "—"}
+              </dd>
+            </div>
+          </dl>
+        </div>
         {selected && (
           <ReplayGuide
             run={selected}
@@ -843,7 +898,7 @@ export default function Dashboard() {
               {loaded
                 ? liveRuns.length
                   ? "No runs match this filter."
-                  : "Choose Lost Ack above to try a manual replay."
+                  : "Choose Lost Response above to try a manual retry."
                 : "Loading deliveries…"}
             </p>
           )}

@@ -130,7 +130,7 @@ const ports = {
   pgPersist: port("postgres", "left", 96),
   pgCommit: port("postgres", "left", 58),
   pgDuplicate: port("postgres", "left", 76),
-  notificationJoin: { node: "redis", at: [900, 190] } satisfies Port,
+  notificationJoin: { node: "redis", at: [900, 184] } satisfies Port,
   redisNotify: port("redis", "left", 14),
   redisDispatch: port("redis", "left", 30),
   redisEnqueue: port("redis", "left", 66),
@@ -206,7 +206,7 @@ export const paths = {
     tone: "mint",
     label: {
       text: "POST /api/events",
-      at: [270, 194],
+      at: [270, 189],
       step: 1,
     },
   }),
@@ -219,7 +219,7 @@ export const paths = {
     ],
     {
       tone: "mint",
-      label: { text: "Store event + run", at: [778, 214], step: 2 },
+      label: { text: "Store event + run", at: [778, 199], step: 2 },
     },
   ),
   persistAck: external(
@@ -241,7 +241,7 @@ export const paths = {
     ],
     {
       tone: "mint",
-      label: { text: "Enqueue BullMQ job", at: [778, 318], step: 3 },
+      label: { text: "Enqueue BullMQ job", at: [778, 335], step: 3 },
     },
   ),
   dispatch: external(
@@ -255,7 +255,7 @@ export const paths = {
     ],
     {
       tone: "amber",
-      label: { text: "Dispatch / retry", at: [778, 282], step: 4 },
+      label: { text: "Dispatch / retry", at: [778, 264], step: 4 },
     },
   ),
   send: external(ports.workerSend, ports.receiverIn, [], {
@@ -264,7 +264,7 @@ export const paths = {
       text: "HMAC",
       at: [
         (ports.workerSend.at[0] + ports.receiverIn.at[0]) / 2,
-        ports.workerSend.at[1],
+        ports.workerSend.at[1] - 18,
       ],
       step: 5,
     },
@@ -281,7 +281,7 @@ export const paths = {
   }),
   sse: external(ports.redisSse, ports.sseIn, [], {
     tone: "cyan",
-    label: { text: "Pub/Sub → SSE", at: [778, 368], step: 7 },
+    label: { text: "Pub/Sub → SSE", at: [778, 386], step: 7 },
   }),
   browserPush: external(
     ports.sseOut,
@@ -295,7 +295,7 @@ export const paths = {
       tone: "mint",
       label: {
         text: "SSE refresh",
-        at: [218, 386],
+        at: [218, 368],
         step: 8,
         description:
           "SSE sends a run ID. The browser then fetches GET /api/deliveries.",
@@ -372,7 +372,7 @@ export const paths = {
     ports.notificationJoin,
     [
       [547, 169],
-      [547, 190],
+      [547, 184],
     ],
     {
       tone: "cyan",

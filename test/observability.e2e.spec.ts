@@ -6,9 +6,11 @@ test("observes happy, duplicate, retry and rejection with run-specific paths", a
   page,
 }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Happy Path", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Successful Delivery", exact: true })
+    .click();
   await expect(page.getByTestId("packet").first()).toBeVisible();
-  const happy = page.locator(rows).filter({ hasText: "Happy Path" });
+  const happy = page.locator(rows).filter({ hasText: "Successful Delivery" });
   const selectedEvent = page.getByTestId("selected-event");
   const selectedTrace = page.locator("[data-selected-trace]");
   const outcomeLabel = selectedTrace.locator(
@@ -39,7 +41,7 @@ test("observes happy, duplicate, retry and rejection with run-specific paths", a
     "data-highlighted",
     "false",
   );
-  await page.getByRole("button", { name: "Duplicate Event" }).click();
+  await page.getByRole("button", { name: "Duplicate Delivery" }).click();
   await expect(
     page.locator(rows).filter({ hasText: "Deduplicated" }),
   ).toHaveCount(1);
@@ -111,12 +113,12 @@ test("observes happy, duplicate, retry and rejection with run-specific paths", a
   );
   await filter.selectOption("all");
   await expect(retry).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("button", { name: "Invalid HMAC" }).click();
+  await page.getByRole("button", { name: "Invalid Signature" }).click();
   await expect(
-    page.locator(rows).filter({ hasText: "Invalid HMAC" }),
+    page.locator(rows).filter({ hasText: "Invalid Signature" }),
   ).toContainText("Failed");
   await expect(
-    page.locator(rows).filter({ hasText: "Invalid HMAC" }),
+    page.locator(rows).filter({ hasText: "Invalid Signature" }),
   ).toHaveAttribute("aria-pressed", "true");
   const reject = page.locator("[data-edge=reject]");
   await expect(reject).toHaveAttribute("data-highlighted", "true");
@@ -207,8 +209,8 @@ test("mixed burst shows five concurrent packets, queued work, and live delivery 
     )
     .toEqual({ visible: 5, distinct: 5 });
   const history = page.locator(rows);
-  const happy = history.filter({ hasText: "Happy Path" });
-  const duplicate = history.filter({ hasText: "Duplicate Event" });
+  const happy = history.filter({ hasText: "Successful Delivery" });
+  const duplicate = history.filter({ hasText: "Duplicate Delivery" });
   const retry = history.filter({ hasText: "Timeout + Retry" });
   await expect(retry).toContainText("Deduplicated", { timeout: 16000 });
   await expect(retry).toContainText("2 attempts");
@@ -235,9 +237,7 @@ test("lost acknowledgment separates original replay from a new event", async ({
   page,
 }) => {
   await page.goto("/");
-  await page
-    .getByRole("button", { name: "Simulate lost acknowledgment" })
-    .click();
+  await page.getByRole("button", { name: "Lost Response" }).click();
   const original = page.locator(rows).first();
   await expect(original).toContainText("Failed", { timeout: 16000 });
   await expect(original).toHaveAttribute("aria-pressed", "true");
@@ -245,7 +245,8 @@ test("lost acknowledgment separates original replay from a new event", async ({
   const orderId = await page.getByTestId("selected-order").textContent();
   expect(orderId).toBeTruthy();
   await page
-    .getByRole("button", { name: "Replay Original", exact: true })
+    .locator("#inspector")
+    .getByRole("button", { name: "Retry Same Event", exact: true })
     .click();
   const duplicate = page.locator(rows).filter({ hasText: "Deduplicated" });
   await expect(duplicate).toHaveAttribute("data-event", event ?? "");
@@ -268,8 +269,8 @@ test("lost acknowledgment separates original replay from a new event", async ({
     "data-selected-trace",
     /\bduplicate,duplicateReturn,(?:[^,]+,)*receiverNotify,(?:[^,]+,)*notifyRedis\b/,
   );
-  await page.getByRole("button", { name: "Replay as New Event" }).click();
-  const healthy = page.locator(rows).filter({ hasText: "Happy Path" });
+  await page.getByRole("button", { name: "Send as New Event" }).click();
+  const healthy = page.locator(rows).filter({ hasText: "Successful Delivery" });
   await expect(healthy).toContainText("Delivered");
   await expect(healthy).not.toHaveAttribute("data-event", event ?? "");
   await expect(healthy).toHaveAttribute("aria-pressed", "true");
@@ -298,10 +299,10 @@ for (const width of [1440, 390]) {
       );
       await expect(page.locator(".flow-wire[data-handoff]")).toHaveCount(0);
       for (const [label, final] of [
-        ["Happy Path", "Delivered"],
-        ["Duplicate Event", "Delivered"],
+        ["Successful Delivery", "Delivered"],
+        ["Duplicate Delivery", "Delivered"],
         ["Timeout + Retry", "Deduplicated"],
-        ["Invalid HMAC", "Failed"],
+        ["Invalid Signature", "Failed"],
       ]) {
         if (!label || !final) throw new Error("Missing test scenario");
         const admission = page.waitForResponse(
@@ -378,7 +379,9 @@ test("narrow reduced-motion mode keeps the diagram navigable without packets", a
   await page.setViewportSize({ width: 360, height: 800 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
-  await page.getByRole("button", { name: "Happy Path", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Successful Delivery", exact: true })
+    .click();
   await expect(page.locator(rows)).toHaveCount(1);
   await expect(page.getByTestId("packet")).toHaveCount(0);
   const region = page.getByRole("region", { name: "Architecture diagram" });

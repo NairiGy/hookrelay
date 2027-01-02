@@ -8,12 +8,12 @@ export type Delivery = Snapshot["deliveries"][number];
 export type Scenario = Delivery["scenario"];
 
 export const scenarioLabel: Record<Scenario, string> = {
-  normal: "Happy Path",
-  duplicate: "Duplicate Event",
+  normal: "Successful Delivery",
+  duplicate: "Duplicate Delivery",
   "retry-timeout": "Timeout + Retry",
-  "invalid-hmac": "Invalid HMAC",
+  "invalid-hmac": "Invalid Signature",
   burst: "Burst",
-  "lost-ack": "Lost acknowledgment",
+  "lost-ack": "Lost Response",
 };
 
 export const statusLabel: Record<Delivery["status"], string> = {
